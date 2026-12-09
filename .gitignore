@@ -1,0 +1,72 @@
+# Python bytecode and native extensions
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Build and packaging output
+build/
+dist/
+wheels/
+*.egg-info/
+*.egg
+.eggs/
+MANIFEST
+
+# Virtual environments (uv.lock and .python-version are committed)
+.venv/
+venv/
+env/
+
+# Test, coverage and tool caches
+.pytest_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.tox/
+.nox/
+.ruff_cache/
+.mypy_cache/
+.pyright/
+.cache/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Secrets and local environment files (keep the example)
+.env
+.env.*
+!.env.example
+.envrc
+.pypirc
+
+# Logs
+*.log
+
+# Run output of the agent (requests, responses, transcripts, run records)
+runs/
+
+# Local clones of repositories under analysis
+/repositories/
+
+# Private start material (internal documents, not part of the open-source release)
+.input/
+
+# BMad planning tooling and planning artifacts (local only, not part of the repository)
+_bmad/
+_bmad-output/
+.bmad-help-setup-modules.toml
+
+# Claude Code: personal local settings
+.claude/settings.local.json
+
+# Editors and OS artifacts
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*:Zone.Identifier
+*.swp
+*~
