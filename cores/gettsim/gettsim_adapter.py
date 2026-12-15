@@ -27,15 +27,20 @@ A release is named by four references without an artifact:
   commit, the state commit: its package ``gettsim/`` is the code and the parameters;
 - ``input_data``, of the same form: the commit the table of the stage is taken from. It is the
   state commit, or another one when a regression or a walk holds the input data;
-- ``engine_version``: ``gettsim-adapter <version>, Python <version>, <module> <version>, ...``,
-  the version of this adapter and the versions the descriptor of the pinned environment names.
-  No revision determines it.
+- ``engine_version``: ``gettsim-adapter <version>, Python <version>, <module> <version>, ...,
+  lock <digits>``: the version of this adapter, the versions the descriptor of the pinned
+  environment names, and the first 12 digits of the SHA-256 of the lock the environment was
+  built from. An environment built from another lock is another identity, also when the named
+  versions stay the same. No revision determines it.
 
 A missing or a surplus reference, two state commits, another repository, a hash that is no
 commit of the clone, a commit without the package or without the table of the stage, a commit
 whose files the clone does not hold, and an ``engine_version`` other than the present one are
-rejected with ``unknown_reference``. ``history``, ``input_revision`` and ``state_release`` read a
-recorded identity whatever ``engine_version`` it names.
+rejected with ``unknown_reference``. ``history``, ``input_revision`` and ``state_release`` read
+less of a recorded identity: ``history`` the two references of the state commit, the other two
+the reference of the input data as well. They neither read nor check any other reference, so
+they take an identity that names another ``engine_version``, none, or a kind this adapter does
+not record.
 
 The clone is ``<repositories>/gettsim``; without ``--repositories`` the folder is
 ``repositories/`` of this repository. ``fetch.py`` creates the clone. It is read with ``git``,
@@ -66,8 +71,8 @@ environment but ``PATH``.
 
 The pinned environment is ``environments/gettsim-development`` of this repository, built by
 ``build_environment.py``, or the folder the variable ``GETTSIM_ADAPTER_ENVIRONMENT`` names.
-Its descriptor ``environment.json`` names the interpreter and the versions. A missing
-environment is a usage error. The worker reports the versions it imports; when they are not
+Its descriptor ``environment.json`` names the interpreter, the versions and the hash of the
+lock. A missing environment, or a descriptor that lacks one of them, is a usage error. The worker reports the versions it imports; when they are not
 those the release identity names, the run ends with the outcome ``error`` and names both.
 
 A row whose group raises in the core, or whose value is not a finite number, fails as a model
@@ -120,7 +125,10 @@ from degelmann.deltarecon.protocol import (SCRATCH_PREFIX, DomainReference, Hist
 
 import gettsim_stages as declared
 
+# Part of ``engine_version``. Raise it with every change of the adapter, the worker or the stage
+# lists that can change a result: nothing else tells a record of the older code from a new one.
 ADAPTER_VERSION = "1"
+LOCK_DIGITS = 12  # how much of the SHA-256 of the environment's lock ``engine_version`` names
 SOURCE = "git"
 REPOSITORY_URL = "https://github.com/ttsim-dev/gettsim"
 CLONE_NAME = "gettsim"
@@ -130,6 +138,7 @@ KINDS = ("code_state", "parameter_set", "input_data")  # the kinds one revision 
 STATE_KINDS = ("code_state", "parameter_set")          # the kinds that name the state commit
 REVISION_VALUE = re.compile(r"git:(?P<repository>[^@\s]+)@(?P<revision>[0-9a-f]{40})")
 FULL_HASH = re.compile(r"[0-9a-f]{40}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORIES = ROOT / "repositories"
 ENVIRONMENT_VARIABLE = "GETTSIM_ADAPTER_ENVIRONMENT"
@@ -257,6 +266,7 @@ class Environment:
     interpreter: Path
     python: str
     modules: dict[str, str]
+    lock: str  # the SHA-256 of the lock the environment was built from
 
     @property
     def versions(self) -> str:
@@ -264,7 +274,7 @@ class Environment:
 
     @property
     def engine_version(self) -> str:
-        return f"gettsim-adapter {ADAPTER_VERSION}, {self.versions}"
+        return f"gettsim-adapter {ADAPTER_VERSION}, {self.versions}, lock {self.lock[:LOCK_DIGITS]}"
 
 
 def _versions(python, modules) -> str:
@@ -280,17 +290,19 @@ def _environment() -> Environment:
     try:
         document = json.loads(path.read_text("utf-8"))
         interpreter = folder / document["interpreter"]
-        python, modules = document["python"], document["modules"]
+        python, modules, lock = document["python"], document["modules"], document["lock_sha256"]
         if not isinstance(python, str) or not isinstance(modules, dict) or not all(
                 isinstance(version, str) for version in modules.values()):
             raise ValueError("python is a text and modules a mapping of texts")
+        if not isinstance(lock, str) or not SHA256.fullmatch(lock):
+            raise ValueError("lock_sha256 is the SHA-256 of the lock, 64 lowercase hexadecimal digits")
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise UsageError(f"the pinned environment has no readable descriptor {path} "
                          f"({type(error).__name__}: {error}); build it with: {BUILD_HINT}") from None
     if not interpreter.is_file():
         raise UsageError(f"the pinned environment {folder} names the interpreter {interpreter}, which is no "
                          f"file; build it with: {BUILD_HINT}")
-    return Environment(interpreter, python, dict(modules))
+    return Environment(interpreter, python, dict(modules), lock)
 
 
 # --- release identities --------------------------------------------------------------------
@@ -343,8 +355,9 @@ def _state_revision(release: dict) -> str:
 
 
 def _recorded(release: dict) -> tuple[str, str]:
-    """The state commit and the input-data commit of a recorded identity, whatever ``engine_version``
-    it names."""
+    """The state commit and the input-data commit of a recorded identity. Only the three references
+    that name them are read and checked: the identity may name another ``engine_version``, none,
+    or a kind this adapter does not record."""
     return _state_revision(release), _named_revision(_values(release, ("input_data",))["input_data"])
 
 

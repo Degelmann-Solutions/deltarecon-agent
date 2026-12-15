@@ -152,9 +152,11 @@ decides the file name and the header that are read.
 The core runs in a worker process in a pinned environment, `environments/gettsim-development`:
 Python 3.8.20 and the libraries of the cut-off date 2020-11-12, with PyYAML 5.4.1 as the one
 exception (`environment/development.in`). A release identity names the environment in its
-`engine_version` reference: the version of the adapter, and the versions of Python, pandas,
-numpy, networkx and PyYAML (as `yaml`). A run whose worker imports other versions ends with an
-error. The worker runs with a fixed hash seed and one numeric thread, so that a repeated run
+`engine_version` reference: the version of the adapter, the versions of Python, pandas, numpy,
+networkx and PyYAML (as `yaml`), and the first 12 digits of the SHA-256 of the lock the
+environment was built from (`environment/development.lock`). An environment built from another
+lock therefore has another identity, also when these versions stay the same. A run whose worker
+imports other versions ends with an error. The worker runs with a fixed hash seed and one numeric thread, so that a repeated run
 writes the same bytes.
 
 ## Stages

@@ -18,8 +18,9 @@ It then asks the new interpreter for the versions it imports and writes the desc
 - ``modules``: the version of each module that takes part in a calculation, by import name;
 - ``lock_sha256``: the hash of the lock the environment was built from.
 
-The adapter names ``python`` and ``modules`` in the ``engine_version`` reference of a release
-identity, and a run ends with an error when its worker imports other versions. An environment
+The adapter names ``python``, ``modules`` and the first 12 digits of ``lock_sha256`` in the
+``engine_version`` reference of a release identity, and a run ends with an error when its worker
+imports other versions. An environment
 that exists is left alone when its descriptor names the present lock; ``--rebuild`` replaces it.
 """
 from __future__ import annotations

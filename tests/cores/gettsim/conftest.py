@@ -370,7 +370,8 @@ def build(root: Path) -> Standin:
     environment.mkdir()
     (environment / gettsim_adapter.DESCRIPTOR).write_text(json.dumps({
         "name": "tests", "interpreter": sys.executable, "python": platform.python_version(),
-        "modules": {"pandas": pandas.__version__, "yaml": yaml.__version__}}), "utf-8")
+        "modules": {"pandas": pandas.__version__, "yaml": yaml.__version__},
+        "lock_sha256": hashlib.sha256(b"the environment of the tests has no lock").hexdigest()}), "utf-8")
     return Standin(repositories, environment, revisions)
 
 

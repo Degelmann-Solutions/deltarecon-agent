@@ -43,7 +43,9 @@ ENGINE = ["--engine", "gettsim_adapter:GettsimAdapter", "--engine-path", str(COR
 FIRST = "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
 LAST = "a915aaed9539b6090d61d357af70584210e50d57"
 STAGES = list(gettsim_stages.STAGES)
-ENGINE_VERSION = "gettsim-adapter 1, Python 3.8.20, pandas 1.1.4, numpy 1.19.4, networkx 2.5, yaml 5.4.1"
+# The last member is the start of the SHA-256 of cores/gettsim/environment/development.lock.
+ENGINE_VERSION = ("gettsim-adapter 1, Python 3.8.20, pandas 1.1.4, numpy 1.19.4, networkx 2.5, yaml 5.4.1, "
+                  "lock 678c8a0054c4")
 
 # The model points of each table at the first state: 292 rows in all.
 MODEL_POINTS = {"alg2": 22, "eltg": 26, "favorability_check": 11, "kindergeld": 31, "kiz": 26, "pensions": 14,

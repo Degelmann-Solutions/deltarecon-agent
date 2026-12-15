@@ -451,8 +451,8 @@ def test_another_environment_ends_the_run_with_an_error(standin, deltarecon, tmp
     named = gettsim_adapter._versions(descriptor["python"], descriptor["modules"])
     record = recorded(deltarecon, tmp_path / "run", CHILD_BENEFIT, standin.revisions["r0"])
     response = stored(tmp_path / "run" / "response.json")
-    assert response["release"]["references"][3] == {"kind": "engine_version",
-                                                    "value": f"gettsim-adapter 1, {named}"}
+    assert response["release"]["references"][3] == {
+        "kind": "engine_version", "value": f"gettsim-adapter 1, {named}, lock {descriptor['lock_sha256'][:12]}"}
     assert response["outcome"] == "error"
     assert response["diagnostics"] == [{
         "code": "state_not_readable",
@@ -460,6 +460,33 @@ def test_another_environment_ends_the_run_with_an_error(standin, deltarecon, tmp
     assert not (tmp_path / "run" / "results.csv").exists()
     assert stored(record)["outcome"] == "error"
     assert list(scratch.iterdir()) == []
+
+
+def test_an_environment_of_another_lock_is_another_identity(standin, tmp_path, monkeypatch):
+    """The identity names the lock the environment was built from. With the same versions and
+    another lock, the adapter describes another identity and refuses one recorded before. A
+    descriptor without the hash of its lock is no descriptor."""
+    recorded_before = standin.release("N", "r0")
+    descriptor = stored(standin.environment / gettsim_adapter.DESCRIPTOR)
+    descriptor["lock_sha256"] = "f" * 64
+    other = tmp_path / "environment"
+    other.mkdir()
+    (other / gettsim_adapter.DESCRIPTOR).write_text(json.dumps(descriptor), "utf-8")
+    monkeypatch.setenv(gettsim_adapter.ENVIRONMENT_VARIABLE, str(other))
+    adapter = gettsim_adapter.GettsimAdapter()
+    described = adapter.describe(CHILD_BENEFIT, "N", standin.revisions["r0"], {}, standin.repositories)
+    before, now = recorded_before["references"][3]["value"], described["references"][3]["value"]
+    assert now.endswith(", lock ffffffffffff") and now != before
+    assert now.rsplit(", lock ", 1)[0] == before.rsplit(", lock ", 1)[0]  # the versions are the same
+    assert described["references"][:3] == recorded_before["references"][:3]
+    with pytest.raises(Rejection) as raised:
+        adapter.resolve(CHILD_BENEFIT, recorded_before, standin.repositories)
+    assert raised.value.code == "unknown_reference" and "names the engine_version" in raised.value.message
+    for broken in ({key: value for key, value in descriptor.items() if key != "lock_sha256"},
+                   {**descriptor, "lock_sha256": "abc"}):
+        (other / gettsim_adapter.DESCRIPTOR).write_text(json.dumps(broken), "utf-8")
+        with pytest.raises(UsageError, match="no readable descriptor"):
+            adapter.describe(CHILD_BENEFIT, "N", standin.revisions["r0"], {}, standin.repositories)
 
 
 def test_a_missing_environment_is_a_usage_error(standin, deltarecon, tmp_path, monkeypatch, capsys):
@@ -585,6 +612,14 @@ def test_release_identities_name_the_state_the_table_and_the_environment(standin
     assert adapter.input_revision(recorded_elsewhere) == standin.revisions["r0"]
     assert adapter.state_release(recorded_elsewhere, None, frozenset(), standin.repositories) == \
         standin.release("N", "r8", "r0")
+    # Only the three references that name the two commits are read: an identity without an
+    # ``engine_version`` and with a kind the adapter does not record is read as well.
+    recorded_otherwise = standin.release("N", "r8", "r0")
+    recorded_otherwise["references"][3] = {"kind": "tariff", "value": "x"}
+    assert adapter.input_revision(recorded_otherwise) == standin.revisions["r0"]
+    assert adapter.state_release(recorded_otherwise, None, frozenset(), standin.repositories) == \
+        standin.release("N", "r8", "r0")
+    assert adapter.history(recorded_otherwise, recorded_otherwise, standin.repositories).revisions == ()
     assert adapter.state_release(first, standin.revisions["r3"], frozenset(), standin.repositories) == \
         standin.release("N", "r3")
     assert adapter.state_release(first, standin.revisions["r3"], frozenset({"input_data"}),
