@@ -1,5 +1,5 @@
 <!-- bmad:context -->
-<!-- Verified 2026-12-09 against 735ccde. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
+<!-- Verified 2026-12-15 against 85d9493. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
 
 ## deltarecon-agent
 
@@ -23,6 +23,7 @@ An agent that explains release deviations: given two results of a Life valuation
 - Run a core through DeltaRecon with `--engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim` on `uv run deltarecon request`, `run`, `replay`, `regression`, `derive`, `walk` or `search`.
 - Run the full test suite for code changes. A commit that only touches docs or data does not need it.
 - After any amend, rebase, or squash of a commit that will be pushed, run the full test suite again on the result before the push.
+- Change the text of a pull request with `gh api -X PATCH "repos/{owner}/{repo}/pulls/<number>" -F body=@<file>`, never with `gh pr edit`: here that command fails on a GraphQL error about Projects (classic) and changes nothing.
 
 ## Conventions that differ from defaults
 
@@ -56,9 +57,13 @@ The agent is developed and measured on cores that other people wrote. What belon
 | Cut rule (the commits that bound each stretch of a core) and the script that derives a case list from a walk result | `cases/` | yes |
 | Case list of a development stretch | `cases/<core>/` | yes |
 | Output of a development stretch: walk folders and runs | `runs/` | no, only the hash of each walk result |
+| Case lists of the held-back sets | outside the working tree | no, only the hash of each list |
 | Output and transcripts of the held-back sets | outside the working tree | no |
 
 - Package boundary: only the agent is installable. Nothing under `cores/` or `cases/` is part of the package or a dependency of it, the agent imports neither, and neither imports the agent. The measurement code is the one place that imports both sides.
 - DeltaRecon stays as it is. If its protocol or one of its commands does not fit a core, write that down as a finding for the DeltaRecon repository instead of bending the adapter around it.
 - The default tests of an adapter run on a small history written for the tests. A test that needs the real clone carries the marker `real_core` and gets the clone through the fetch script.
 - Work on adapters, walks and case lists belongs to step 2: its commits carry `Step: 2`.
+- The cut rule is committed before the first walk of any stretch, so that the public history shows that the boundaries stood before any result. An adjustment is a second commit that states its reason and the numbers seen.
+- The case lists of the held-back sets are written before step 7. The hash of each list is committed under `cases/`.
+- The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it.
