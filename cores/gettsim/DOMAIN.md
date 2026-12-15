@@ -126,7 +126,9 @@ position in a list as its number from 0. A value that is a date is written in IS
 without a value as the text `null`; a number that is not finite as `inf`, `-inf` or `nan`; an
 empty mapping or list as `{}` or `[]`. Names, notes and references of the files are leaves too.
 
-A revision is classed by the paths it touches:
+A revision is classed by the paths it touches. These are the paths that differ between the
+revision and the commit before it on the first-parent line; a merge is compared with its first
+parent. A deleted path counts, and a moved file counts with both of its paths.
 
 | Path | Class |
 |---|---|
@@ -135,12 +137,23 @@ A revision is classed by the paths it touches:
 | `gettsim/tests/test_data/*.csv` | `data` |
 | any other path | none |
 
-The classes follow the paths. A value set by law that stands in a Python module counts as
-`code`, although it is a parameter in substance.
+The classes follow the paths. A class says what kind of file a revision touches, not that the
+revision moves a value:
+
+- A value set by law that stands in a Python module counts as `code`, although it is a
+  parameter in substance.
+- A note or a reference in a parameter file counts as `parameter`, although it is no value.
+- A Python module that no stage loads counts as `code`.
+- A changed header of a table counts as `data`, also when no row changes.
+
+The classes belong to the repository, not to a stage: a revision that changes the table of one
+stage carries `data` in the history of every stage.
 
 One revision fixes `code_state`, `parameter_set` and `input_data`. The adapter can hold
 `input_data`, the table of the stage, while revisions are applied: the code and the parameters
-are then those of the last enabled revision, and the table is that of the release.
+are then those of the last enabled revision, and the table is that of the release. DeltaRecon
+then names every revision that carries `data` as not shown: its change of a table is left out,
+while its changes of code and parameters are applied.
 
 ## Renamed names
 
