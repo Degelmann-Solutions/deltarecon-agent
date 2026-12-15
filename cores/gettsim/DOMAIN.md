@@ -9,10 +9,10 @@ The core is `https://github.com/ttsim-dev/gettsim`, a model of the German tax an
 system. The stage lists are taken from its state `1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3`,
 the first state of the development stretch.
 
-Status: this text is a proposal. The name of the time basis, the units, the levels, the signs
-and the meanings of the quantities, and the sentence on the currency are read from the code and
-the parameter files of the core at the first state. None of them is confirmed. The maintainer
-confirms or corrects them in the pull request that adds this text.
+Status: confirmed. The name of the time basis, the statements on the selection, the units, the
+levels, the signs and the meanings of the quantities, and the sentence on the currency were
+read from the code and the parameter files of the core at the first state. The maintainer
+confirmed them as written on 2026-12-15, in the pull request that added this text.
 
 ## Stages and quantities
 

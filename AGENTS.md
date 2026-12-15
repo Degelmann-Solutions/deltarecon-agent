@@ -35,8 +35,8 @@ An agent that explains release deviations: given two results of a Life valuation
 ## Known pitfalls
 
 - Never overwrite a pinned expected value to make a test pass.
-- Use actuarial terms only for actuarial objects. Never call a result change a premium contribution ("Beitrag"). Say "change analysis" ("Veränderungsanalyse"), never "movement analysis". Use DeltaRecon's own term "library", never "engine".
-- Actuarial semantics are confirmed with the maintainer before the build, never inferred. This covers the time basis (one projection time for all model points, starting at the valuation date), quantity names, and what counts as a parameter: whatever an insurer sets is a parameter, even when it sits in code.
+- Use actuarial terms only for actuarial objects. Never call a result change a premium contribution ("Beitrag"). Say "change analysis" ("Veränderungsanalyse"), never "movement analysis". Say "core" for the code that computes and "adapter" for the class that connects a core to DeltaRecon. Write "engine" only where an identifier of DeltaRecon says it: `--engine`, `--engine-option`, `engine_version`, the protocol class `Engine`.
+- Actuarial semantics are confirmed with the maintainer before the build, never inferred. This covers the time basis, quantity names, and what counts as a parameter. For a Life valuation chain the time basis is one projection time for all model points, starting at the valuation date. A core of another kind declares its own in its domain text: for GETTSIM a model point has one period, the calendar year of its row, and the year is part of its id. Whatever an insurer sets is a parameter, even when it sits in code. For the adapter of a core the class of a change follows the path it touches, and the domain text says so: a value set by law that stands in a module of the GETTSIM core counts as code.
 - Never assume a lab setting. In practice, two results come first, often only aggregated. Many changes are intended, there is no reference, and every input may change between runs.
 - Make the test bed harder only by making it more realistic, never by withholding what the agent would have in a real development environment (file names, line counts, commit messages).
 - Before stating what DeltaRecon or a model does, read the code. A claim without that check has been wrong before.
@@ -62,12 +62,3 @@ The agent is developed and measured on cores that other people wrote. What belon
 - DeltaRecon stays as it is. If its protocol or one of its commands does not fit a core, write that down as a finding for the DeltaRecon repository instead of bending the adapter around it.
 - The default tests of an adapter run on a small history written for the tests. A test that needs the real clone carries the marker `real_core` and gets the clone through the fetch script.
 - Work on adapters, walks and case lists belongs to step 2: its commits carry `Step: 2`.
-
-## Proposed amendments
-
-These proposals come with the GETTSIM adapter. The instructions above assume a Life valuation chain, and GETTSIM is a core of another kind: three sentences need a change or an addition for it. The maintainer accepts or changes each proposal in the pull request of the adapter. Until then the block above stands as written.
-
-1. Wording, in "Known pitfalls". Now: 'Use DeltaRecon's own term "library", never "engine".' Proposed: 'Say "core" for the code that computes and "adapter" for the class that connects a core to DeltaRecon. Write "engine" only where an identifier of DeltaRecon says it: `--engine`, `--engine-option`, `engine_version`, the protocol class `Engine`.'
-2. Time basis, in "Known pitfalls". Now: 'This covers the time basis (one projection time for all model points, starting at the valuation date)'. Proposed: 'This covers the time basis. For a Life valuation chain it is one projection time for all model points, starting at the valuation date. A core of another kind declares its own in its domain text: for GETTSIM a model point has one period, the calendar year of its row, and the year is part of its id.'
-3. Parameters, in "Known pitfalls". Now: 'what counts as a parameter: whatever an insurer sets is a parameter, even when it sits in code'. Proposed: add 'For the adapter of a core the class of a change follows the path it touches, and the domain text says so: a value set by law that stands in a module of the GETTSIM core counts as code.'
-4. The section "Cores and cases" above is new.
