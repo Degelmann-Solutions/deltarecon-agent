@@ -35,6 +35,16 @@ A model point is one row of the table: one person in one year. Its id is
 table is a model point, also the rows of years that the test module of the first state does
 not run. At the first state the 16 tables hold 292 model points.
 
+An id names one row only where a table holds a person once per year. Every table of the first
+state does. Inside the development stretch one table does not: `test_dfs_kindergeld.csv` holds
+a pair of person and year more than once at 23 of the 36 states, from
+`dde93b22756f3fd8ac48507f0ca151ffa29f96ea` to `fbdb15830ab8ec1d055a47ddfb9e88909e09a891` on
+the first-parent line. It repeats one pair at the first 15 of these states and three pairs at
+the last 8. DeltaRecon fails a model point id that a release holds more than once, so a run of
+`gettsim_kindergeld` on the own table of such a state ends `failed` and writes no export. A run
+on the table of the first state is not affected, whatever state computes it: a walk that holds
+`input_data` reads that table at every state.
+
 ## Time basis
 
 | Identifier | Period | Origin | Index |

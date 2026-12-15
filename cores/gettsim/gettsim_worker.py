@@ -4,9 +4,9 @@
 
 The adapter runs on another Python than the core, so it starts this script in the pinned
 environment of the stretch and exchanges two JSON files with it. The script must run on
-Python 3.8. It imports the standard library, pandas and PyYAML of its environment, and the
-core from the restored state; it imports nothing of the adapter. Everything it needs to know
-about the stage stands in the job.
+Python 3.8. It imports the standard library, pandas and PyYAML of its environment, every module
+of ``modules`` to report its version, and the core from the restored state; it imports nothing
+of the adapter. Everything it needs to know about the stage stands in the job.
 
 The job:
 
@@ -23,10 +23,10 @@ The job:
 What it does:
 
 1. It reports the version of Python and of each module of ``modules``.
-2. It lists every leaf of every YAML file of ``parameters`` as a scalar named
-   ``<file>/<key>/<key>/...``. A date is written in ISO form; a leaf without a value as the
-   text ``null``; a number that is not finite as ``inf``, ``-inf`` or ``nan``; an empty mapping
-   or list as ``{}`` or ``[]``.
+2. It lists every leaf of every YAML file that lies directly in the folder ``parameters``, as a
+   scalar named ``<file>/<key>/<key>/...``. A date is written in ISO form; a leaf without a
+   value as the text ``null``; a number that is not finite as ``inf``, ``-inf`` or ``nan``; an
+   empty mapping or list as ``{}`` or ``[]``.
 3. It reads the input columns of the table, with the defaults of ``pandas.read_csv``, and
    groups the rows by year, and by month where the stage names a month column. A group is what
    the core computes together: its rows share one policy date.
@@ -37,16 +37,27 @@ What it does:
 5. It writes one entry per row of the table, in the order of the table: the id
    ``<table>/<person>/<year>``, the year as the period, and the values in the order of
    ``targets``, or the message of a failure. When the core raises for a group, every row of the
-   group fails with ``the year <year>: <what> raised <kind>: <last line of the message>``;
-   where the stage names a month column the message begins ``the year <year>, month <month>:``.
-   ``<what>`` is the quantity of the call, by its name in the export, or ``the <n> quantities``
-   for a call that computes several, or ``the policy environment of <date>`` when setting up
-   the policy environment raises. An exception without a message gives ``<kind>`` alone. A row
-   with a value that is no finite number fails alone, with ``The value of <quantity> is not a
-   finite number: <value>`` or ``The value of <quantity> is no number: <value>``.
+   group fails with ``The year <year>: <what> raised <kind>: <message>``; where the stage names
+   a month column the message begins ``The year <year>, month <month>:``. ``<what>`` is the
+   quantity of the call, by its name in the export, or ``the <n> quantities`` for a call that
+   computes several, or ``the policy environment of <date>`` when setting up the policy
+   environment raises. ``<message>`` is the whole message of the exception on one line: every
+   run of blanks and line breaks is one blank, and of a message longer than 500 characters the
+   first 500 stand, followed by `` ...``. An exception without a message gives ``<kind>`` alone.
+   A row with a value that is no finite number fails alone, with ``The value of <quantity> is
+   not a finite number: <value>`` or ``The value of <quantity> is no number: <value>``.
 
-An error outside a group, such as a table without an input column or a core that cannot be
-imported, ends the script with status 1 and the member ``error`` in the result.
+The result:
+
+- ``python``: the version of the interpreter;
+- ``modules``: the version of each module of the job's ``modules``, ``null`` for a module that
+  cannot be imported;
+- ``parameters``: the leaves of step 2, each with ``name``, ``type`` and ``value``;
+- ``model_points``: the entries of step 5, each with ``id``, ``period``, and ``values`` or
+  ``failure``;
+- ``error``: only after an error outside a group, such as a table without an input column or a
+  core that cannot be imported: ``<kind>: <message>``, formed as in step 5. The script then
+  ends with status 1, and the result lacks the members it had not yet reached.
 """
 import csv
 import importlib
@@ -73,9 +84,19 @@ def module_versions(names):
     return versions
 
 
-def last_line(error):
-    lines = str(error).strip().splitlines()
-    return type(error).__name__ + (": " + lines[-1].strip() if lines else "")
+MESSAGE_LIMIT = 500  # how many characters of the message of an exception a failure keeps
+
+
+def one_line(error):
+    """The kind of ``error`` and its whole message on one line, cut at ``MESSAGE_LIMIT``.
+
+    The core ends a message that lists names with a line that holds a bracket alone, so no
+    single line of a message says what failed.
+    """
+    message = " ".join(str(error).split())
+    if len(message) > MESSAGE_LIMIT:
+        message = message[:MESSAGE_LIMIT] + " ..."
+    return type(error).__name__ + (": " + message if message else "")
 
 
 # --- the parameters ----------------------------------------------------------------------
@@ -88,7 +109,7 @@ def key_text(key):
 def leaf_value(leaf):
     if leaf is None:
         return "null"
-    if isinstance(leaf, bool) or isinstance(leaf, (int, str)):
+    if isinstance(leaf, (int, str)):  # a truth value is an int as well
         return leaf
     if isinstance(leaf, float):
         return leaf if math.isfinite(leaf) else str(leaf)
@@ -113,11 +134,13 @@ def parameters(folder):
     """Every leaf of every YAML file directly in ``folder``, files in name order."""
     import yaml
 
+    # Both loaders build the same values; the one of the C library is the faster one.
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     found = []
     for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if name.endswith(".yaml"):
             with open(os.path.join(folder, name), encoding="utf-8") as stream:
-                leaves(yaml.safe_load(stream), [name], found)
+                leaves(yaml.load(stream, Loader=loader), [name], found)
     return found
 
 
@@ -126,9 +149,11 @@ def parameters(folder):
 
 def whole(value, what):
     """``value`` as an integer; a table holds whole numbers for a person, a year and a month."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or value != int(value):
-        raise ValueError("the table holds the %s %r, which is no whole number" % (what, value))
-    return int(value)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value == int(value):
+        return int(value)
+    raise ValueError("the table holds the %s %r, which is no whole number" % (what, value))
 
 
 def read_table(path, stage):
@@ -204,25 +229,25 @@ def compute_group(core, stage, frame, year, month):
         try:
             params, functions = set_up_policy_environment(date=date)
         except Exception as error:
-            raise GroupFailure("the policy environment of %s raised %s" % (date, last_line(error))) from error
+            raise GroupFailure("the policy environment of %s raised %s" % (date, one_line(error))) from error
         try:
             for replaced in stage["replaced"]:
                 functions[replaced["name"]] = group_sum(replaced["of"], replaced["by"])
-            names = [core for _, core in call]
+            names = [name for _, name in call]
             arguments = {"data": frame.copy(), "params": params, "functions": functions,
                          "targets": names if stage["calls"] == "all_targets" else names[0]}
             if stage["overriding"]:
                 arguments["columns_overriding_functions"] = list(stage["overriding"])
             result = compute_taxes_and_transfers(**arguments)
-            for export, core in call:
-                series = result[core]
+            for export, name in call:
+                series = result[name]
                 if not series.index.equals(frame.index):
                     if not series.index.is_unique or set(series.index) != set(frame.index):
-                        raise ValueError("the core returns other rows for %s than it was given" % core)
+                        raise ValueError("the core returns other rows for %s than it was given" % name)
                     series = series.reindex(frame.index)
                 values[export] = series.tolist()
         except Exception as error:
-            raise GroupFailure("%s raised %s" % (what, last_line(error))) from error
+            raise GroupFailure("%s raised %s" % (what, one_line(error))) from error
     return values
 
 
@@ -238,9 +263,9 @@ def compute(job):
     for label, positions in groups:
         year, month = label[0], (label[1] if len(label) > 1 else None)
         rows = table.iloc[positions]
-        frame = rows[[name for name, _ in stage["inputs"]]].copy()
-        frame.columns = [core for _, core in stage["inputs"]]
-        where = "the year %d" % year + (", month %d" % month if month is not None else "")
+        frame = rows[[column for column, _ in stage["inputs"]]].copy()
+        frame.columns = [name for _, name in stage["inputs"]]
+        where = "The year %d" % year + (", month %d" % month if month is not None else "")
         try:
             values, failure = compute_group(core, stage, frame, year, month), None
         except GroupFailure as error:
@@ -277,7 +302,7 @@ def main(arguments):
         result["model_points"] = compute(job)
     except Exception as error:
         traceback.print_exc()
-        result["error"], status = last_line(error), 1
+        result["error"], status = one_line(error), 1
     with open(job["result"], "w", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False)
     return status

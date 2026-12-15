@@ -14,7 +14,10 @@ The behaviours of the adapter, each with the tests that hold it:
 - an option of the adapter: ``test_an_engine_option_is_a_usage_error``
 - another environment: ``test_another_environment_ends_the_run_with_an_error``
 - a failing group or value: ``test_a_group_that_raises_fails_its_model_points``,
-  ``test_a_value_that_is_not_finite_fails_its_model_point``
+  ``test_a_policy_environment_that_raises_fails_its_model_points``,
+  ``test_a_value_that_is_not_finite_fails_its_model_point``,
+  ``test_the_message_of_an_exception_stands_on_one_line``
+- the Python of the worker: ``test_the_worker_is_written_for_python_3_8``
 - prepared inputs: ``test_every_stage_runs_at_the_first_state`` computes its expectation
   from the preparation written out in ``conftest.PREPARATION``;
   ``test_the_preparation_of_the_first_state_is_declared`` holds the stage lists against it.
@@ -180,10 +183,32 @@ def test_the_worker_converts_values_strictly():
     assert gettsim_worker.number(float("inf")) == (None, "is not a finite number: inf")
     assert gettsim_worker.number("7") == (None, "is no number: '7'")
     assert gettsim_worker.number(None) == (None, "is no number: None")
-    assert gettsim_worker.whole(2019.0, "year") == 2019
-    for value in (2019.5, float("nan"), "2019", True):
+    assert gettsim_worker.whole(2019.0, "year") == 2019 and gettsim_worker.whole(2019, "year") == 2019
+    for value in (2019.5, float("nan"), float("inf"), float("-inf"), "2019", True, None):
         with pytest.raises(ValueError, match="no whole number"):
             gettsim_worker.whole(value, "year")
+
+
+def test_the_message_of_an_exception_stands_on_one_line():
+    """A failure names the kind of the exception and its whole message: line breaks and runs of
+    blanks as one blank, a long message cut at the limit, and the kind alone without a message."""
+    one_line, limit = gettsim_worker.one_line, gettsim_worker.MESSAGE_LIMIT
+    assert limit == 500  # the text of the worker names this number
+    assert one_line(ValueError("These columns are missing.\n[\n    'a',\n    'b',\n]\n")) == \
+        "ValueError: These columns are missing. [ 'a', 'b', ]"
+    assert one_line(KeyError("a")) == "KeyError: 'a'"
+    assert one_line(RuntimeError()) == "RuntimeError" and one_line(RuntimeError(" \n\t ")) == "RuntimeError"
+    assert one_line(ValueError("x" * limit)) == "ValueError: " + "x" * limit
+    assert one_line(ValueError("x" * limit + "y")) == "ValueError: " + "x" * limit + " ..."
+
+
+def test_the_worker_is_written_for_python_3_8():
+    """The pinned environment runs the worker on Python 3.8, the default tests on a newer one.
+    The text of the worker parses as Python 3.8. That holds its syntax alone: a name that the
+    standard library of Python 3.8 lacks shows only in a run marked ``real_core``."""
+    ast.parse((CORE / "gettsim_worker.py").read_text("utf-8"), feature_version=(3, 8))
+    with pytest.raises(SyntaxError):  # the same call refuses a statement that Python 3.8 lacks
+        ast.parse("match value:\n    case 1:\n        pass\n", feature_version=(3, 8))
 
 
 # --- renamed names -------------------------------------------------------------------------
@@ -226,7 +251,7 @@ def test_without_the_renames_a_later_state_fails(standin, deltarecon, tmp_path, 
     response = stored(tmp_path / "regression" / "run" / "response.json")
     assert response["outcome"] == "failed"
     assert {failure["message"] for failure in response["failed_model_points"]} == {
-        f"the year {year}: arbeitsl_geld_2_brutto_eink_hh raised ValueError: the stand-in core knows no column "
+        f"The year {year}: arbeitsl_geld_2_brutto_eink_hh raised ValueError: the stand-in core knows no column "
         "kaltmiete_m_hh" for year in (2010, 2011)}
 
 
@@ -502,21 +527,39 @@ def test_a_missing_environment_is_a_usage_error(standin, deltarecon, tmp_path, m
 # --- a failing group or value --------------------------------------------------------------
 
 
-@pytest.mark.parametrize("stage, groups", [
-    (CHILD_BENEFIT, {5: "the year 2011", 6: "the year 2011"}),
-    ("gettsim_uhv", {5: "the year 2011, month 1", 6: "the year 2011, month 8"}),
+@pytest.mark.parametrize("stage, what, groups", [
+    (CHILD_BENEFIT, "kindergeld_m_tu_basis", {5: "The year 2011", 6: "The year 2011"}),
+    ("gettsim_uhv", "unterhaltsvors_m", {5: "The year 2011, month 1", 6: "The year 2011, month 8"}),
+    ("gettsim_tax_transfer", "the 19 quantities", {5: "The year 2011", 6: "The year 2011"}),
 ])
-def test_a_group_that_raises_fails_its_model_points(standin, deltarecon, tmp_path, stage, groups):
+def test_a_group_that_raises_fails_its_model_points(standin, deltarecon, tmp_path, stage, what, groups):
     """The core raises for 2011: the model points of 2011 fail, each with what raised, and those
-    of 2010 do not."""
+    of 2010 do not. What raised is the quantity of the call, or their number when one call
+    computes them all."""
     recorded(deltarecon, tmp_path / "run", stage, "broken_year")
     response = stored(tmp_path / "run" / "response.json")
     declared = gettsim_stages.STAGES[stage]
     assert response["outcome"] == "failed"
     assert response["failed_model_points"] == [
         {"model_point_id": f"{declared.table}/{person}/2011",
-         "message": f"{group}: {declared.targets[0]} raised ValueError: no policy for 2011"}
+         "message": f"{group}: {what} raised ValueError: no policy for 2011"}
         for person, group in groups.items()]
+    assert not (tmp_path / "run" / "results.csv").exists()
+
+
+@pytest.mark.parametrize("stage, date", [(CHILD_BENEFIT, "2011"), ("gettsim_pensions", "2011-07-01")])
+def test_a_policy_environment_that_raises_fails_its_model_points(standin, deltarecon, tmp_path, stage, date):
+    """The policy environment of 2011 cannot be set up, and the core says so in several lines:
+    the model points of 2011 fail with the policy date and the whole message on one line."""
+    recorded(deltarecon, tmp_path / "run", stage, "broken_policy")
+    response = stored(tmp_path / "run" / "response.json")
+    declared = gettsim_stages.STAGES[stage]
+    assert response["outcome"] == "failed"
+    assert response["failed_model_points"] == [
+        {"model_point_id": f"{declared.table}/{person}/2011",
+         "message": f"The year 2011: the policy environment of {date} raised ValueError: there is no policy "
+                    "environment for the years [ 2011, ]"}
+        for person in (5, 6)]
     assert not (tmp_path / "run" / "results.csv").exists()
 
 

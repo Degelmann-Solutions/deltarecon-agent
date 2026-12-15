@@ -9,11 +9,13 @@ with the interpreter of the tests, through a descriptor the fixture writes and
 
 The stand-in computes, per row and target,
 
-    rate * FACTOR * (own + household) + extra + 100 * month + day + 1000 * position + 10000 * calls
+    rate * FACTOR * (own + household) + extra + overriding / 2
+        + 100 * month + day + 1000 * position + 10000 * calls
 
 - ``own``: the sum of every column of the row it is given, ``household``: the sum of ``own``
   over the rows of the household in the call;
 - ``extra``: the sum of what the functions it is given return for the row's group;
+- ``overriding``: the sum of the row over the overriding columns it is given;
 - ``month`` and ``day``: of the policy date; ``position``: of the target in its list of
   targets; ``calls``: the number of targets of the call;
 - ``rate`` from the YAML file, ``FACTOR`` from a module.
@@ -21,16 +23,18 @@ The stand-in computes, per row and target,
 It refuses a column or a target it does not know, an overriding column that is not in the
 data, and a repeated ``p_id``. So a value shows which columns, functions, date and targets
 the adapter passed, and :meth:`Standin.expected` computes the same value in plain Python from
-the generated table. The preparation it expects per stage is written out in ``PREPARATION``,
-not read from the stage lists.
+the generated table. The preparation it expects per stage is written out in ``PREPARATION``
+and ``OVERRIDING``, not read from the stage lists. The tax unit 11 stands in both years of a
+table, so a sum over the tax unit shows whether it was formed within the group of a year.
 
 The main line, oldest first: ``r0`` the first state; ``r1`` raises the rate (parameter);
 ``r2`` doubles the factor (code); ``r3`` changes and extends the child benefit table (data);
 ``r4`` renames the rent column in the code and the tables; ``r5`` renames the child benefit
 basis; ``r6`` renames the housing benefit table; ``r7`` writes documentation and a test (no
 class); ``r8`` merges the branch ``side``, whose one commit adds a comment to the parameters.
-Beside it: ``broken_year``, whose core raises for 2011, and ``broken_value``, whose core
-returns a value that is not a number for person 3.
+Beside it: ``broken_year``, whose core raises for 2011; ``broken_policy``, whose policy
+environment cannot be set up for 2011 and says so in a message of several lines; and
+``broken_value``, whose core returns a value that is not a number for person 3.
 """
 from __future__ import annotations
 
@@ -58,9 +62,10 @@ ENGINE = ["--engine", "gettsim_adapter:GettsimAdapter", "--engine-path", str(COR
 # The renames of the core as the stage lists hold them; a default test runs with those of the stand-in.
 REAL_RENAMES = gettsim_stages.COLUMN_RENAMES + gettsim_stages.TABLE_RENAMES
 
-# Person, household, tax unit, year, month of each row of a generated table.
+# Person, household, tax unit, year, month of each row of a generated table. The key 11 names a
+# tax unit of 2010 and another one of 2011: a sum over the whole table would mix the two.
 ROWS = ((1, 1, 11, 2010, 1), (2, 1, 11, 2010, 1), (3, 1, 12, 2010, 1), (4, 2, 21, 2010, 1),
-        (5, 3, 31, 2011, 1), (6, 3, 31, 2011, 8))
+        (5, 3, 11, 2011, 1), (6, 3, 31, 2011, 8))
 EXTENSION = (7, 4, 41, 2011, 1)  # the row r3 adds to the child benefit table
 TARGET_ORDER = sorted(gettsim_stages.UNITS)
 RENT = ("kaltmiete_m_hh", "bruttokaltmiete_m_hh")
@@ -79,6 +84,27 @@ PREPARATION = {
     "pensions": {"date": (7, 1)},
     "uhv": {"month": "monat"},
     "tax_transfer": {"one_call": True},
+}
+
+# The input and derived columns a stage passes as overriding columns, by their names at the
+# first state. Stages that are not named pass none.
+OVERRIDING = {
+    "alg2": ("arbeitsl_geld_m", "soli_st_tu", "kindergeld_m_hh", "unterhaltsvors_m", "elterngeld_m", "eink_st_tu",
+             "sozialv_beitr_m"),
+    "eltg": ("soli_st_tu", "sozialv_beitr_m", "eink_st_tu"),
+    "favorability_check": ("st_kein_kind_freib_tu", "st_kind_freib_tu", "abgelt_st_tu", "kindergeld_m_basis",
+                           "kindergeld_m_tu_basis"),
+    "kiz": ("alleinerziehenden_mehrbedarf_hh", "arbeitsl_geld_2_eink_hh", "kindergeld_m_hh", "unterhaltsvors_m",
+            "arbeitsl_geld_2_brutto_eink_hh", "kindergeld_anspruch"),
+    "prio": ("kinderzuschlag_m_vorläufig", "wohngeld_basis_hh", "regelbedarf_m_hh", "kindergeld_m_hh",
+             "unterhaltsvors_m_hh", "arbeitsl_geld_2_eink_hh"),
+    "soli": ("st_kind_freib_tu", "abgelt_st_tu"),
+    "tax_sched": ("zu_verst_eink_kein_kinderfreib_tu", "zu_verst_eink_kinderfreib_tu", "brutto_eink_5"),
+    "uhv": ("arbeitsl_geld_m",),
+    "vorsorge": ("ges_krankenv_beitr_m", "arbeitsl_v_beitr_m", "pflegev_beitr_m", "rentenv_beitr_m"),
+    "wg": ("elterngeld_m", "arbeitsl_geld_m", "unterhaltsvors_m", "ertragsanteil", "brutto_eink_1", "brutto_eink_4",
+           "brutto_eink_5", "brutto_eink_6", "ges_krankenv_beitr_m", "rentenv_beitr_m", "kindergeld_anspruch"),
+    "zve": ("ges_krankenv_beitr_m", "arbeitsl_v_beitr_m", "pflegev_beitr_m", "rentenv_beitr_m"),
 }
 
 INIT = """\
@@ -113,6 +139,8 @@ def set_up_policy_environment(date) -> tuple:
         if name.endswith(".yaml"):
             with open(os.path.join(folder, name), encoding="utf-8") as stream:
                 params[name[:-5]] = yaml.safe_load(stream)
+    if params["standin"].get("fail_policy_year") == date.year:
+        raise ValueError("there is no policy environment for the years\\n[\\n    %d,\\n]" % date.year)
     return params, {"eink_st_tu": no_tax}
 
 
@@ -125,7 +153,8 @@ def compute_taxes_and_transfers(data, params, functions, targets=None,
     for name in names:
         if name not in TARGETS:
             raise ValueError("the stand-in core knows no target %s" % name)
-    for name in columns_overriding_functions or []:
+    overriding = list(columns_overriding_functions or [])
+    for name in overriding:
         if name not in data.columns:
             raise ValueError("the overriding column %s is not in the data" % name)
     if data["p_id"].duplicated().any():
@@ -144,8 +173,8 @@ def compute_taxes_and_transfers(data, params, functions, targets=None,
     rate = settings["rate"][datetime.date(2000, 1, 1)]["scalar"]
     result = pd.DataFrame(index=data.index)
     for name in names:
-        value = (rate * FACTOR * (own + household) + extra + 100 * date.month + date.day
-                 + 1000 * TARGETS.index(name) + 10000 * len(names))
+        value = (rate * FACTOR * (own + household) + extra + data[overriding].sum(axis=1) / 2
+                 + 100 * date.month + date.day + 1000 * TARGETS.index(name) + 10000 * len(names))
         if settings.get("nan_person") is not None:
             value = value.where(data["p_id"] != settings["nan_person"], float("nan"))
         result[name] = value
@@ -186,6 +215,7 @@ SPECS = {
     "r8": Spec(rate=3, factor=2, variant=1, renames=(RENT, BASIS), files=(HOUSING_TABLE,), documented=True,
                settings=(("comment", "The rate follows the law."),)),
     "broken_year": Spec(settings=(("fail_year", 2011),)),
+    "broken_policy": Spec(settings=(("fail_policy_year", 2011),)),
     "broken_value": Spec(settings=(("nan_person", 3),)),
 }
 MAIN_LINE = ("r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8")
@@ -194,7 +224,8 @@ MESSAGES = {
     "r3": "Extend the child benefit table\n\nOne person more, and the first person is older.",
     "r4": "Rename the rent column", "r5": "Rename the child benefit basis",
     "r6": "Rename the housing benefit table", "r7": "Write documentation", "side": "Note the source of the rate",
-    "r8": "Merge the note", "broken_year": "Break 2011", "broken_value": "Break person 3",
+    "r8": "Merge the note", "broken_year": "Break 2011", "broken_policy": "Break the policy environment of 2011",
+    "broken_value": "Break person 3",
 }
 
 
@@ -332,9 +363,11 @@ class Standin:
                 household = sum(own[i] for i, other in enumerate(rows) if other["hh_id"] == row["hh_id"])
                 extra = (sum(other[preparation["replaced"]] for other in rows if other["tu_id"] == row["tu_id"])
                          if "replaced" in preparation else 0)
+                overriding = sum(frames[index][name] for name in OVERRIDING.get(stage.table, ()))
                 values[f"{stage.table}/{row['p_id']}/{year}"] = [
-                    float(spec.rate * spec.factor * (own[index] + household) + extra + 100 * policy_month + day
-                          + 1000 * TARGET_ORDER.index(target) + 10000 * calls) for target in stage.targets]
+                    float(spec.rate * spec.factor * (own[index] + household) + extra + overriding / 2
+                          + 100 * policy_month + day + 1000 * TARGET_ORDER.index(target) + 10000 * calls)
+                    for target in stage.targets]
         return values
 
 
@@ -359,7 +392,7 @@ def build(root: Path) -> Standin:
     commit("r7")
     git(clone, "merge", "--quiet", "--no-ff", "--message", MESSAGES["r8"], "side")
     revisions["r8"] = git(clone, "rev-parse", "HEAD")
-    for name in ("broken_year", "broken_value"):
+    for name in ("broken_year", "broken_policy", "broken_value"):
         git(clone, "checkout", "--quiet", "-b", name, revisions["r0"])
         commit(name)
     git(clone, "checkout", "--quiet", "main")
