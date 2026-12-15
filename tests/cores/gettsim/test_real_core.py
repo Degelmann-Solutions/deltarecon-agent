@@ -1,0 +1,348 @@
+"""The GETTSIM adapter on the real core: the clone under ``repositories/`` and the pinned
+environment under ``environments/``.
+
+    uv run pytest -m real_core
+
+Every test here is marked ``real_core`` and deselected by default. The session fetches the
+clone and builds the environment by script; both scripts do nothing when their work is done,
+and the fetch uses the network only for what the clone lacks. No file of the core is part of
+this repository: the tests read the test modules and the tables of the first state from the
+clone and hold the stage lists against them.
+
+The acceptance of the adapter, by test:
+
+- a request and a run of every stage at the first state succeed, and a replay reproduces the
+  run: ``test_the_first_state_runs_and_is_replayed``;
+- the last state runs on the inputs of the first state, and the comparison of the two runs
+  has the outcome ``compared``: ``test_the_last_state_runs_on_the_inputs_of_the_first_state``;
+- two runs of one request write the same export, byte for byte:
+  ``test_the_first_state_runs_and_is_replayed`` compares the export of the replay.
+"""
+from __future__ import annotations
+
+import ast
+import csv
+import hashlib
+import io
+import json
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
+
+import pytest
+
+import gettsim_adapter
+import gettsim_stages
+from degelmann.deltarecon.__main__ import main
+
+pytestmark = pytest.mark.real_core
+
+CORE = Path(gettsim_adapter.__file__).resolve().parent
+ENGINE = ["--engine", "gettsim_adapter:GettsimAdapter", "--engine-path", str(CORE)]
+FIRST = "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+LAST = "a915aaed9539b6090d61d357af70584210e50d57"
+STAGES = list(gettsim_stages.STAGES)
+ENGINE_VERSION = "gettsim-adapter 1, Python 3.8.20, pandas 1.1.4, numpy 1.19.4, networkx 2.5, yaml 5.4.1"
+
+# The model points of each table at the first state: 292 rows in all.
+MODEL_POINTS = {"alg2": 22, "eltg": 26, "favorability_check": 11, "kindergeld": 31, "kiz": 26, "pensions": 14,
+                "prio": 20, "soli": 6, "ssc": 15, "tax_sched": 7, "tax_transfer": 14, "uhv": 7, "ui": 11,
+                "vorsorge": 12, "wg": 40, "zve": 30}
+# The SHA-256 of the export of each stage at the first state, computed in the pinned
+# environment on x86-64 Linux on 2026-12-15. A pinned value is never overwritten to make a
+# test pass: a difference means the adapter, the environment or the platform computes otherwise.
+EXPORTS = {
+    "alg2": "d1aa43a28ffedad89a6ec54dd3590a2b45ba71f1ac90e1057c807ff0d4c668b1",
+    "eltg": "e7151d7ae5d1a45cb46887f2a260287727fb448aabda625209b57c592de54577",
+    "favorability_check": "b153b49f87bd54a11cdcfc031756963005acfe2f0aa75bc51e0471656895dd78",
+    "kindergeld": "a05fd0f9889b6987e4a547f4d8bee4dfe5adc33b543b74121ed37b7abc940586",
+    "kiz": "911d8c3c1d227e2af32a52f7f344e10cf066bea384ba1dfbe9163be872562290",
+    "pensions": "5c52b6124190c88f05b838a11842ec16c54fff7b4a3aa0fabcc3bfa50b506c86",
+    "prio": "55a7364df53147a77f781a96f8e22a958ef2a3a7a15cf8540e5be635d2f85d63",
+    "soli": "c911ed7e1d741cde5a6347d8baa45914a6f8976efcf2fa8b8cd2715eed0447ed",
+    "ssc": "1b317f4f0bb21c65d18839932708d3d6b1b0217b012939e541cc55b833b5e339",
+    "tax_sched": "e907422b52e83f72070dc39dba23e03db3c8436a4286a8d12ec24093373bceda",
+    "tax_transfer": "51ee170b12b1ce93d1cec6b391dbc6d3c8d83d9b06f209d820554a9ce84c0588",
+    "uhv": "1aa7f3b177016ef8d5d90068fa9b5f0839cdda0387ee52365e7213f1b14b8ec3",
+    "ui": "582fbf0a2230979f88a31c7de6d2babb386e285e531323909aa1e523eb181118",
+    "vorsorge": "d11ec4679fbc4d2d2ded09b099d7dd0b6bec6398375b98a0e5c68bc7ed6d8256",
+    "wg": "eaa3c5897cfb971421486f15558c6074e84baae61b9877fa0d2bd6e4eba42a5a",
+    "zve": "de9f34b5825e62777700f04aaa38d837b47875f63744856d0607e16017a67cd2",
+}
+# The test module of each stage at the first state, its test functions that compute from the
+# table, the name of its list of input columns and of its list of targets; ``None`` where the
+# module names no such list.
+MODULES = {
+    "alg2": ("test_arbeitsl_geld_2.py", ("test_alg2",), "INPUT_COLS", "OUT_COLS"),
+    "eltg": ("test_elterngeld.py", ("test_eltgeld",), "INPUT_COLS", "OUT_COLS"),
+    "favorability_check": ("test_favorability_check.py", ("test_favorability_check",), "INPUT_COLS", "TEST_COLUMNS"),
+    "kindergeld": ("test_kindergeld.py", ("test_kindergeld",), "INPUT_COLS", "TEST_COLS"),
+    "kiz": ("test_kinderzuschlag.py", ("test_kiz",), "INPUT_COLS", "OUT_COLS"),
+    "pensions": ("test_renten_anspr.py", ("test_pension", "test_update_earning_points"), "INPUT_COLS", None),
+    "prio": ("test_benefit_checks.py", ("test_benefit_checks",), "INPUT_COLS", "OUT_COLS"),
+    "soli": ("test_soli_st.py", ("test_soli_st",), "INPUT_COLS", None),
+    "ssc": ("test_soz_vers.py", ("test_soc_ins_contrib",), "INPUT_COLS", "OUT_COLS"),
+    "tax_sched": ("test_eink_st.py", ("test_tax_sched",), "INPUT_COLS", "TEST_COLUMNS"),
+    "tax_transfer": ("test_tax_transfer.py", ("test_tax_transfer",), None, None),
+    "uhv": ("test_unterhalt_vorschuss.py", ("test_uhv",), "INPUT_COLS", "OUT_COLS"),
+    "ui": ("test_arbeitsl_geld.py", ("test_ui",), "INPUT_COLS", None),
+    "vorsorge": ("test_vorsorge.py", ("test_vorsorge",), "IN_COLS", "TEST_COLS"),
+    "wg": ("test_wohngeld.py", ("test_wg",), "INPUT_COLS", "TEST_COLUMN"),
+    "zve": ("test_zu_versteuerndes_eink.py", ("test_zve",), "INPUT_COLS", "TEST_COLS"),
+}
+
+
+def stored(path: Path) -> dict:
+    return json.loads(Path(path).read_text("utf-8"))
+
+
+def command(name: str, *arguments) -> int:
+    return main([name, *(str(argument) for argument in arguments), *ENGINE])
+
+
+def at_first_state(path: str) -> str:
+    """A file of the first state, read from the clone."""
+    git_dir = gettsim_adapter._clone(gettsim_adapter.REPOSITORIES)
+    (content,) = gettsim_adapter._blobs(git_dir, [gettsim_adapter._tree(git_dir, FIRST, path)[path][1]])
+    return content.decode("utf-8")
+
+
+@pytest.fixture(scope="session")
+def real_core():
+    """The clone with every file of the development stretch and the pinned environment, by script."""
+    for script in ("fetch.py", "build_environment.py"):
+        done = subprocess.run([sys.executable, str(CORE / script)], capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.fixture(scope="session")
+def first_runs(real_core, tmp_path_factory) -> Path:
+    """One run of every stage at the first state, in ``<folder>/<table>/first``."""
+    folder = tmp_path_factory.mktemp("gettsim-first-state")
+    for stage in STAGES:
+        request = folder / gettsim_stages.STAGES[stage].table / "first" / "request.json"
+        assert command("request", "--revision", FIRST, "--stage", stage, "--label", "first", "--run-id",
+                       f"{stage}-first", "--output", request) == 0
+        command("run", request)
+    return folder
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_the_first_state_runs_and_is_replayed(first_runs, stage):
+    table = gettsim_stages.STAGES[stage].table
+    run = first_runs / table / "first"
+    response = stored(run / "response.json")
+    assert response["outcome"] == "succeeded"
+    assert response["release"]["references"] == [
+        {"kind": kind, "value": f"git:https://github.com/ttsim-dev/gettsim@{FIRST}"}
+        for kind in ("code_state", "parameter_set", "input_data")] + [
+        {"kind": "engine_version", "value": ENGINE_VERSION}]
+    assert response["quantities"] == [{"name": name, "unit": unit}
+                                      for name, unit in gettsim_stages.STAGES[stage].quantities]
+    # One model point per row of the table, with the one period of its year.
+    assert len(response["model_points"]) == response["export"]["data_rows"] == MODEL_POINTS[table]
+    for model_point in response["model_points"]:
+        name, _person, year = model_point["model_point_id"].split("/")
+        assert name == table and model_point["first_period"] == model_point["last_period"] == int(year)
+    assert response["export"]["artifact"]["sha256"] == EXPORTS[table]
+    assert len(stored(run / "run-record.json")["parameters"]) == 3345  # the leaves of the 13 YAML files
+    # The replay runs the request again: reproduced, and the same export byte for byte.
+    assert command("replay", run / "run-record.json") == 0
+    assert stored(run / "replay-record.json")["outcome"] == "reproduced_exactly"
+    assert (run / "replay" / "results.csv").read_bytes() == (run / "results.csv").read_bytes()
+    assert hashlib.sha256((run / "results.csv").read_bytes()).hexdigest() == EXPORTS[table]
+
+
+def test_the_tables_of_the_first_state_hold_292_model_points(first_runs):
+    assert sum(MODEL_POINTS.values()) == 292
+    assert sum(len(stored(first_runs / table / "first" / "response.json")["model_points"])
+               for table in MODEL_POINTS) == 292
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_the_last_state_runs_on_the_inputs_of_the_first_state(first_runs, stage):
+    """The regression names the last state as code and parameters and the first state as input
+    data. The two ends of the stretch differ in five values of one table and one year."""
+    table = gettsim_stages.STAGES[stage].table
+    folder = first_runs / table
+    status = command("regression", folder / "first" / "run-record.json", "--revision", LAST, "--output",
+                     folder / "regression")
+    request = stored(folder / "regression" / "run" / "request.json")
+    assert [reference["value"].rsplit("@", 1)[-1] for reference in request["release"]["references"][:3]] == [
+        LAST, LAST, FIRST]
+    assert stored(folder / "regression" / "run" / "response.json")["outcome"] == "succeeded"
+    compared = stored(folder / "regression" / "compare.result.json")
+    assert compared["outcome"] == "compared"
+    assert compared["added"] == compared["removed"] == []
+    if table == "kiz":
+        assert status == 1
+        assert sorted(compared["deviating_model_points"]) == [f"kiz/{person}/2006" for person in (10, 11, 12, 8, 9)]
+    else:
+        assert status == 0 and compared["deviating_model_points"] == []
+
+
+@pytest.mark.parametrize("stage", ["gettsim_wg", "gettsim_kindergeld", "gettsim_alg2"])
+def test_the_last_state_runs_on_its_own_tables(real_core, tmp_path, stage):
+    """The table of the last state is read under its file name and its header of that state."""
+    request = tmp_path / "last" / "request.json"
+    assert command("request", "--revision", LAST, "--stage", stage, "--label", "last", "--run-id", "last",
+                   "--output", request) == 0
+    assert command("run", request) == 0
+    response = stored(tmp_path / "last" / "response.json")
+    assert [quantity["name"] for quantity in response["quantities"]] == list(gettsim_stages.STAGES[stage].targets)
+
+
+def test_every_state_of_the_stretch_can_be_restored(real_core):
+    """Each of the 36 states holds the package of the core and, for every stage, the table under
+    the name the state gives it, and the clone holds the content of all of them: with the table
+    of the first state, as a walk holds it, and with the state's own."""
+    adapter = gettsim_adapter.GettsimAdapter(1)
+    repositories = adapter.repositories_folder(None)
+    first = adapter.describe(STAGES[0], "first", FIRST, {}, repositories)
+    history = adapter.history(first, adapter.describe(STAGES[0], "last", LAST, {}, repositories), repositories)
+    for state in [FIRST, *(revision.id for revision in history.revisions)]:
+        for hold in (frozenset({"input_data"}), frozenset()):
+            release = adapter.state_release(first, state, hold, repositories)
+            for stage in STAGES:
+                adapter.resolve(stage, release, repositories)  # raises when the state cannot be restored
+
+
+def test_the_history_of_the_development_stretch(real_core):
+    adapter = gettsim_adapter.GettsimAdapter(1)
+    repositories = adapter.repositories_folder(None)
+    first = adapter.describe(STAGES[0], "first", FIRST, {}, repositories)
+    last = adapter.describe(STAGES[0], "last", LAST[:7], {}, repositories)
+    history = adapter.history(first, last, repositories)
+    ids = [revision.id for revision in history.revisions]
+    assert (history.source, history.older, history.newer) == ("git", FIRST, LAST)
+    assert len(ids) == len(set(ids)) == 35 and ids[-1] == LAST
+    renames = gettsim_stages.COLUMN_RENAMES + gettsim_stages.TABLE_RENAMES
+    assert [ids.index(rename.revision) for rename in renames] == [17, 29, 13]
+    classes = {revision.id[:7]: sorted(revision.classes) for revision in history.revisions}
+    assert classes["478b27a"] == ["parameter"] and classes["a915aae"] == ["code"]
+    assert classes["7e9a386"] == ["code", "data"] and classes["28b4dc8"] == []
+    assert history.revisions[0].message.startswith("Fix CI (#250)\n")
+
+
+def assigned(tree: ast.AST, name: str) -> list[str]:
+    """The strings the module or the function ``tree`` assigns to ``name``: the elements of a
+    list, or the keys of a mapping."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return [ast.literal_eval(element) for element in
+                    (node.value.keys if isinstance(node.value, ast.Dict) else node.value.elts)]
+    raise AssertionError(f"no assignment to {name}")
+
+
+def texts(node: ast.AST) -> list[str]:
+    """The text constants below ``node``, sorted."""
+    return sorted(n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str))
+
+
+def numbers(node: ast.AST) -> list:
+    """The constants below ``node`` that are no text."""
+    return [n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and not isinstance(n.value, str)]
+
+
+def names(node: ast.AST) -> set[str]:
+    """The names below ``node``."""
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def methods(node: ast.AST) -> set[str]:
+    """The attributes below ``node``: the methods it calls."""
+    return {n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)}
+
+
+def keywords(function: ast.FunctionDef, callee: str) -> dict[str, ast.expr]:
+    """The keyword arguments of the one call of ``callee`` in ``function``."""
+    (call,) = [node for node in ast.walk(function)
+               if isinstance(node, ast.Call) and getattr(node.func, "id", None) == callee]
+    assert not call.args
+    return {keyword.arg: keyword.value for keyword in call.keywords}
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_the_stage_lists_are_those_of_the_first_state(real_core, stage):
+    """What a stage declares is what the test module that reads its table does at the first state:
+    the table, the input columns and the targets in their order, the columns it derives, the
+    function it replaces, the overriding columns, the policy date, and one target or all per call.
+    Only names and constants of the module are compared: column names, a factor, the month
+    column, the names of the pandas methods."""
+    declared = gettsim_stages.STAGES[stage]
+    module, functions, inputs, targets = MODULES[declared.table]
+    tree = ast.parse(at_first_state(f"gettsim/tests/{module}"))
+    constants = {node.value for node in ast.walk(tree)
+                 if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    assert declared.file in constants
+    if declared.table == "tax_transfer":  # this module takes both lists from the configuration of the core
+        configuration = ast.parse(at_first_state("gettsim/config.py"))
+        assert list(declared.targets) == assigned(configuration, "DEFAULT_TARGETS")
+        assert list(declared.inputs) == assigned(configuration, "STANDARD_DATA_TYPES")
+    else:
+        assert list(declared.inputs) == assigned(tree, inputs)
+        if targets is not None:
+            assert list(declared.targets) == assigned(tree, targets)
+    definitions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    literal_targets = []
+    for name in functions:
+        function = definitions[name]
+        call = keywords(function, "compute_taxes_and_transfers")
+        assert set(call) - {"columns_overriding_functions"} == {"data", "params", "functions", "targets"}
+        # The overriding columns: a list in the call, or one the function assigns before.
+        passed = call.get("columns_overriding_functions")
+        if passed is None:
+            assert declared.overriding == ()
+        else:
+            columns = ast.literal_eval(passed) if isinstance(passed, ast.List) else assigned(function, passed.id)
+            assert columns == list(declared.overriding)
+        # One target per call, or the whole list of the configuration.
+        if isinstance(call["targets"], ast.Constant):
+            literal_targets.append(call["targets"].value)
+        elif declared.calls == "all_targets":
+            assert call["targets"].id == "DEFAULT_TARGETS"
+        elif targets is None:  # a name the function assigns a text to
+            (text,) = [node.value.value for node in ast.walk(function) if isinstance(node, ast.Assign)
+                       and isinstance(node.targets[0], ast.Name) and node.targets[0].id == call["targets"].id]
+            literal_targets.append(text)
+        else:
+            assert call["targets"].id in [argument.arg for argument in function.args.args]
+        # The policy date: the year, or a text put together from constants, the year and the month.
+        date = keywords(function, "set_up_policy_environment")["date"]
+        if isinstance(date, ast.Name):
+            assert date.id == "year" and declared.date is None
+        else:
+            assert "".join(part.value if isinstance(part, ast.Constant) else "{%s}" % part.value.id
+                           for part in date.values) == declared.date
+        # The columns the function adds to the frame before the call: each names the column it
+        # sums and the column of the group, the factor if there is one, and the two methods.
+        added = [(node.targets[0].slice.value, node.value) for node in ast.walk(function)
+                 if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Subscript)
+                 and names(node.targets[0].value) == {"df"}]
+        assert [name for name, _ in added] == [column.name for column in declared.derived]
+        for (_, value), column in zip(added, declared.derived):
+            assert texts(value) == sorted([column.of, column.by, "sum"])
+            assert numbers(value) == ([column.times] if column.times is not None else [])
+            assert methods(value) == {"groupby", "transform"}
+        # The functions it replaces: each takes the column it sums and the column of the group.
+        replaced = [(node.targets[0].slice.value, node.value.id) for node in ast.walk(function)
+                    if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Subscript)
+                    and names(node.targets[0].value) == {"policy_functions"}]
+        assert [name for name, _ in replaced] == [column.name for column in declared.replaced]
+        for (_, replacement), column in zip(replaced, declared.replaced):
+            definition = definitions[replacement]
+            assert [argument.arg for argument in definition.args.args] == [column.of, column.by]
+            assert names(definition) == {column.of, column.by} and methods(definition) == {"groupby", "sum"}
+        # The rows of a group are chosen by the year, and by the month where the stage names one.
+        (rows,) = [node.value for node in ast.walk(function) if isinstance(node, ast.Assign)
+                   and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "year_data"]
+        assert texts(rows) == sorted([gettsim_stages.YEAR, *([declared.month] if declared.month else [])])
+        assert names(rows) == {"input_data", "year", *(["month"] if declared.month else [])}
+    if literal_targets:
+        assert literal_targets == list(declared.targets)
+    header = next(csv.reader(io.StringIO(at_first_state(f"{gettsim_stages.TABLE_FOLDER}/{declared.file}"))))
+    for name in [*declared.inputs, gettsim_stages.PERSON, gettsim_stages.YEAR]:
+        assert name in header and unicodedata.normalize("NFC", name) == name
+    # No quantity is read from the table: a target is never an input of its own stage.
+    assert not set(declared.targets) & set(declared.inputs)

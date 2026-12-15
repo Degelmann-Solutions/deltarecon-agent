@@ -51,6 +51,9 @@ runs/
 # Local clones of repositories under analysis
 /repositories/
 
+# Pinned environments of the cores, built by script (cores/<core>/build_environment.py)
+/environments/
+
 # Private start material (internal documents, not part of the open-source release)
 .input/
 
