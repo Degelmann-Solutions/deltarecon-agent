@@ -50,7 +50,8 @@
 # m = 2, 4, 6, 8 and so on in steps of two while m < n, then m = n once, the whole stretch; a
 # stretch of one section is not merged. At size m, group j covers the sections (j - 1) * m + 1 to
 # j * m, for j = 1 to floor(n / m), counted from the oldest; an incomplete last group is dropped at
-# that size. Merged sections are reported apart and never count towards the threshold.
+# that size. The groups follow the numbers the sections have before any move. Merged sections are
+# reported apart and never count towards the threshold.
 #
 # The key of a core is the name of its clone under repositories/. Every state is a full hash.
 
