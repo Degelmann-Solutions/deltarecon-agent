@@ -92,7 +92,9 @@ revisions = 135
 # e11dd2df2665d191479f62b86b083e3d132337bc moves the input check to another library. It is an
 # ancestor of the last state but not on its first-parent chain: the development line that holds it
 # reached the main line with the merge of release 1.27.0, the first state here. The revisions of
-# that line from e11dd2d up to the merge are in no stretch.
+# that line from e11dd2d up to the merge are in no stretch. The 42 revisions of the main line from
+# 68e4a0e up to the merge are in no stretch either: the pull requests they name are already in the
+# measurement stretch, as other commits.
 [cores.oasislmf.acceptance]
 first = "066586bbe817a4fb2ba0b42b64f61ad6a31fea2c"  # merge of release 1.27.0
 last = "5922b7b51a24308008a6178be50f013bc7e16e55"   # last revision of main in 2024
