@@ -11,7 +11,8 @@ and checks, stopping at the first error:
   and holds every state the rule names;
 - the first state of each stretch lies on the first-parent chain of its last state, and the
   chain from the one to the other has the number of revisions the rule expects;
-- the stretches of a core share no revision;
+- the stretches of a core follow one another: the first state of a stretch is the last state of
+  the one before or descends from it, so no revision lies in two stretches;
 - the sections of each stretch, derived from its number of revisions and the target length,
   cover every revision exactly once, each next to the one before, and their lengths differ by
   at most one.
@@ -33,6 +34,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -86,7 +88,7 @@ def load_rule(path: Path) -> dict[str, dict]:
             rule = tomllib.load(stream)
     except OSError as problem:
         fail(f"the rule {path} cannot be read: {problem.strerror or problem}")
-    except tomllib.TOMLDecodeError as problem:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as problem:
         fail(f"the rule {path} is no valid TOML: {problem}")
     require_keys(rule, ("reservation", "cores"), f"the rule {path}")
     if not isinstance(rule["reservation"], str) or not rule["reservation"].strip():
@@ -167,8 +169,10 @@ def require_own_git_folder(clone: Path) -> None:
     else:
         fail(f"{clone} exists and has no Git folder of its own; it is no clone")
     found = git(clone, "rev-parse", "--absolute-git-dir", check=False)
-    if found.returncode or Path(found.stdout.decode("utf-8", "replace").strip()).resolve() != own.resolve():
-        fail(f"the Git folder of {clone} cannot be read; it is no clone")
+    if found.returncode:
+        fail(f"the Git folder of {clone} cannot be read; Git says:\n{found.stderr.decode('utf-8', 'replace').strip()}")
+    if Path(found.stdout.decode("utf-8", "replace").strip()).resolve() != own.resolve():
+        fail(f"{clone} exists and has no Git folder of its own; it is no clone")
 
 
 def has_commit(clone: Path, state: str) -> bool:
@@ -178,19 +182,20 @@ def has_commit(clone: Path, state: str) -> bool:
 def open_clone(name: str, core: dict, repositories: Path) -> Path:
     """The clone of the core, after the checks that need no stretch."""
     clone = repositories / name
+    quoted = shlex.quote(str(clone))
     if not clone.exists():
         fail(f"there is no clone of {name}: {clone} does not exist; clone it with: "
-             f"git clone --filter=blob:none --no-checkout {core['repository']} {clone}")
+             f"git clone --filter=blob:none --no-checkout {shlex.quote(core['repository'])} {quoted}")
     require_own_git_folder(clone)
     if git(clone, "rev-parse", "--is-shallow-repository").stdout.strip() != b"false":
         fail(f"the history of {clone} is cut off (a shallow clone); complete it with: "
-             f"git -C {clone} fetch --unshallow")
+             f"git -C {quoted} fetch --unshallow")
     for stretch in STRETCHES:
         for key in ("first", "last"):
             state = core[stretch][key]
             if not has_commit(clone, state):
                 fail(f"{clone} holds no commit {state}, the {key} state of the {stretch} stretch of {name}; "
-                     f"fetch it with: git -C {clone} fetch --filter=blob:none origin {state}")
+                     f"fetch it with: git -C {quoted} fetch --filter=blob:none origin {state}")
     return clone
 
 
@@ -212,14 +217,13 @@ def check_core(name: str, core: dict, repositories: Path) -> list[str]:
     """Check the rule of one core against its clone; the lines that report it."""
     clone = open_clone(name, core, repositories)
     chains = {stretch: chain(clone, name, stretch, core[stretch]) for stretch in STRETCHES}
-    # A revision is named by the state after it: on a first-parent chain each state has one parent.
-    for index, earlier in enumerate(STRETCHES):
-        for later in STRETCHES[index + 1:]:
-            revisions_later = set(chains[later][1:])
-            shared = [state for state in chains[earlier][1:] if state in revisions_later]
-            if shared:
-                fail(f"{name}: the {earlier} and the {later} stretch share {plural(len(shared), 'revision')}, "
-                     f"the first of them the one to {shared[0]}")
+    # A stretch that starts on another line beside the one before can hold the same changes as other
+    # commits, so comparing hashes is not enough; descent also rules out a shared revision.
+    for earlier, later in zip(STRETCHES, STRETCHES[1:]):
+        last, first = core[earlier]["last"], core[later]["first"]
+        if git(clone, "merge-base", "--is-ancestor", last, first, check=False).returncode:
+            fail(f"{name}: the {later} stretch does not follow the {earlier} stretch: its first state {first} "
+                 f"neither is nor descends from the last state {last}")
     length = core["target_length"]
     lines = [f"{name}  {core['repository']}  target length {length}"]
     width = max(len(stretch) for stretch in STRETCHES)

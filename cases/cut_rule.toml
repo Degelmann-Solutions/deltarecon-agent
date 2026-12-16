@@ -5,9 +5,9 @@
 # Terms. Each commit of a core is a state, and a revision leads from a state to the state that
 # follows it. A stretch is the first-parent chain from its last state back to its first state; the
 # first state must lie on that chain, which a Git range first..last does not ensure. A stretch has
-# one state more than it has revisions. The stretches of a core share no revision. Adjacent
-# stretches may share their boundary state; where they do not, the revisions between them belong to
-# no stretch.
+# one state more than it has revisions. The stretches of a core follow one another: the first state
+# of a stretch is the last state of the one before or descends from it, so they share no revision.
+# Where the two are not the same state, the revisions between them belong to no stretch.
 #
 # Sets. Each core has three stretches, oldest first:
 # - development: the agent is developed on it; its walks, runs and transcripts are read freely.
@@ -33,6 +33,14 @@
 # state of a section is the first state of the next. Every revision lies in exactly one section,
 # and the lengths of the sections of a stretch differ by at most one revision. The threshold is
 # tied to these sections.
+#
+# States that do not run. Which states run is known only after a walk, so what follows from it is
+# fixed here. If the state between two sections does not run, the boundary moves to the next later
+# state that runs, for both sections. The first state of a stretch is treated the same way. The last
+# state of a stretch has no later state in the stretch; there the boundary moves to the nearest
+# earlier state that runs. The stretches themselves stay as they are: revisions cut off at their
+# ends are in no section, and a section left without a revision is dropped. Every move is reported.
+# The script prints the sections before any move.
 #
 # Merged sections. For the curve of the advantage of the agent over the length of a section and
 # the density of its changes, adjacent sections are merged. With n sections the sizes are
@@ -92,16 +100,19 @@ revisions = 135
 # e11dd2df2665d191479f62b86b083e3d132337bc moves the input check to another library. It is an
 # ancestor of the last state but not on its first-parent chain: the development line that holds it
 # reached the main line with the merge of release 1.27.0, the first state here. The revisions of
-# that line from e11dd2d up to the merge are in no stretch. The 42 revisions of the main line from
-# 68e4a0e up to the merge are in no stretch either: the pull requests they name are already in the
-# measurement stretch, as other commits.
+# that line from e11dd2d up to the merge are in no stretch. Neither are the 42 revisions of the main
+# line between 68e4a0e, where the two lines part, and the merge: 30 of them name a pull request, and
+# all 30 pull requests are already in the measurement stretch, as other commits; the other 12 name
+# none (changelog, version numbers, pins, build script and one revert).
 [cores.oasislmf.acceptance]
 first = "066586bbe817a4fb2ba0b42b64f61ad6a31fea2c"  # merge of release 1.27.0
 last = "5922b7b51a24308008a6178be50f013bc7e16e55"   # last revision of main in 2024
 revisions = 180
 
 # The states lie on the branch vorbau/regeln. The stretches divide the 741 revisions from 3efd34e
-# to d045507 20, 30 and 50 percent.
+# to d045507 20, 30 and 50 percent. The branch is not merged; the tags cut-rule/development-start,
+# cut-rule/measurement-start, cut-rule/acceptance-start and cut-rule/acceptance-end keep the four
+# boundary states available.
 [cores.delib-testbed]
 repository = "https://github.com/Degelmann-Solutions/delib-testbed"
 target_length = 20

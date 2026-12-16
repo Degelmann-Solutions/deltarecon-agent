@@ -7,9 +7,9 @@ are ancestors of ``m5`` that are not on its first-parent chain. The branch ``lat
 on top of ``m9``. The rule of the core ``alpha`` has the stretches ``m0`` to ``m2``, ``m3`` to
 ``m6`` and ``m6`` to ``m9`` at target length 2.
 
-Of the committed rule only the form is tested, and the development stretch of GETTSIM against the
-fetch script of its adapter; never its numbers of sections, so that an adjustment of a target
-length breaks no test.
+Of the committed rule the stretches are pinned, since they never change, and the development stretch
+of GETTSIM is compared with the fetch script of its adapter. Target lengths and numbers of sections
+are left out, so that an adjustment of a target length breaks no test.
 """
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ def load(name: str, path: Path):
 
 
 cut_rule = load("cut_rule", SCRIPT)
+DEFAULTS = (cut_rule.RULE, cut_rule.REPOSITORIES)  # before ``isolated`` replaces them
 
 STRETCHES = ("development", "measurement", "acceptance")
 REPOSITORY = "https://example.org/history"
@@ -251,11 +252,31 @@ def test_a_count_that_differs_names_both_numbers(history, write_rule, repositori
                                            f"to {history['m2']} has 2 revisions, the rule expects 3")
 
 
-def test_stretches_that_share_a_revision_are_refused(history, write_rule, repositories):
+# The stretches of a core follow one another
+
+
+@pytest.mark.parametrize("changes, earlier, later", [
+    ({"measurement": ("m1", "m6", 5)}, "development", "measurement"),
+    ({"acceptance": ("m5", "m9", 4)}, "measurement", "acceptance"),
+    ({"acceptance": ("m0", "m2", 2)}, "measurement", "acceptance"),
+    ({"development": ("m6", "m9", 3), "acceptance": ("m0", "m2", 2)}, "development", "measurement"),
+], ids=["development and measurement overlap", "measurement and acceptance overlap",
+        "acceptance repeats development", "development and acceptance swapped"])
+def test_a_stretch_that_does_not_follow_the_one_before_is_refused(
+        history, write_rule, repositories, changes, earlier, later):
     history.clone(repositories)
-    rule = write_rule({"alpha": alpha(history, acceptance=("m5", "m9", 4))})
-    assert failure(rule, repositories) == (f"error: alpha: the measurement and the acceptance stretch share 1 revision, "
-                                           f"the first of them the one to {history['m6']}")
+    core = alpha(history, **changes)
+    assert failure(write_rule({"alpha": core}), repositories) == (
+        f"error: alpha: the {later} stretch does not follow the {earlier} stretch: its first state "
+        f"{history[core[later][0]]} neither is nor descends from the last state {history[core[earlier][1]]}")
+
+
+def test_a_stretch_that_starts_on_another_line_is_refused(history, write_rule, repositories):
+    """``m3`` lies beside ``s1`` and ``s2``: no commit is in both stretches, but the main line can
+    hold the changes of the side line as other commits, and the merge ``m5`` brings them in."""
+    history.clone(repositories)
+    rule = write_rule({"alpha": alpha(history, measurement=("m2", "s2", 2), acceptance=("m3", "m9", 6))})
+    assert "the acceptance stretch does not follow the measurement stretch" in failure(rule, repositories)
 
 
 # C4 and C5: the sections
@@ -319,7 +340,8 @@ def test_a_missing_clone_is_named_with_the_command_that_clones_it(history, write
 @pytest.mark.parametrize("content, complaint", [
     ("nothing", "exists and has no Git folder of its own; it is no clone"),
     ("file", "exists and has no Git folder of its own; it is no clone"),
-    ("empty git folder", "the Git folder of {clone} cannot be read; it is no clone"),
+    ("empty git folder", "the Git folder of {clone} cannot be read; Git says:\nfatal: not a git repository"),
+    ("git folder of another", "exists and has no Git folder of its own; it is no clone"),
 ])
 def test_a_folder_without_a_git_folder_of_its_own_is_refused(history, write_rule, tmp_path, content, complaint):
     """The folder lies in a repository that holds the whole history: had Git acted on that
@@ -335,8 +357,38 @@ def test_a_folder_without_a_git_folder_of_its_own_is_refused(history, write_rule
         clone.mkdir(parents=True)
         if content == "empty git folder":
             (clone / ".git").mkdir()
+        if content == "git folder of another":
+            (clone / ".git").write_text(f"gitdir: {outer / '.git'}\n", "utf-8")
     message = failure(write_rule(), repositories)
     assert complaint.format(clone=clone) in message
+
+
+def test_a_clone_git_refuses_to_open_is_named_with_the_reason_of_git(
+        history, write_rule, repositories, tmp_path, monkeypatch):
+    history.clone(repositories, "alpha", "--bare")
+    configuration = tmp_path / "configuration"
+    configuration.write_text("[safe]\n\tbareRepository = explicit\n", "utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(configuration))
+    message = failure(write_rule(), repositories)
+    assert f"the Git folder of {repositories / 'alpha'} cannot be read; Git says:\n" in message
+    assert "safe.bareRepository" in message and "no clone" not in message
+
+
+def test_variables_that_name_another_repository_are_ignored(history, write_rule, repositories, tmp_path, monkeypatch):
+    history.clone(repositories)
+    other, objects = tmp_path / "other", tmp_path / "objects"
+    other.mkdir()
+    objects.mkdir()
+    git(other, "init", "--quiet")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(objects))
+    assert run(write_rule(), repositories) == 0
+
+
+def test_the_printed_command_quotes_the_path(history, write_rule, tmp_path):
+    repositories = tmp_path / "two words"
+    command = failure(write_rule(), repositories).split("clone it with: ", 1)[1]
+    assert shlex.split(command)[-2:] == [REPOSITORY, str(repositories / "alpha")]
 
 
 def test_a_shallow_clone_is_named_with_the_command_that_completes_it(history, write_rule, repositories):
@@ -362,7 +414,31 @@ def test_a_missing_commit_is_named_and_not_fetched(history, write_rule, reposito
     assert succeeds(clone, "cat-file", "-e", history["x1"], lazy_fetch=False)
 
 
-# C7: some cores only
+# C7: every core of the rule, or some only
+
+
+def test_every_core_of_the_rule_is_checked(history, write_rule, repositories, capsys):
+    history.clone(repositories, "alpha")
+    history.clone(repositories, "beta")
+    assert run(write_rule({"alpha": alpha(history), "beta": alpha(history)}), repositories) == 0
+    out = capsys.readouterr().out
+    assert f"alpha  {REPOSITORY}" in out and f"\n\nbeta  {REPOSITORY}" in out
+    assert out.endswith("\nthe rule holds for alpha, beta\n")
+    wrong = write_rule({"alpha": alpha(history), "beta": alpha(history, acceptance=("m6", "m9", 4))})
+    assert failure(wrong, repositories).startswith("error: beta, acceptance: ")
+    assert "the rule holds" not in capsys.readouterr().out
+
+
+def test_without_options_the_committed_rule_and_the_folder_of_the_clones_are_used(
+        history, write_rule, repositories, monkeypatch, capsys):
+    fetch = load("gettsim_fetch", FETCH_SCRIPT)
+    assert DEFAULTS == (COMMITTED_RULE, fetch.REPOSITORIES)
+    assert fetch.CLONE_NAME in cut_rule.load_rule(COMMITTED_RULE)
+    history.clone(repositories)
+    monkeypatch.setattr(cut_rule, "RULE", write_rule())
+    monkeypatch.setattr(cut_rule, "REPOSITORIES", repositories)
+    assert cut_rule.main([]) == 0
+    assert capsys.readouterr().out.endswith("the rule holds for alpha\n")
 
 
 def test_named_cores_only_are_checked(history, write_rule, repositories, capsys):
@@ -407,6 +483,12 @@ def test_a_state_must_be_a_full_hash(history, write_rule, repositories):
                                            f"'{history['m0'][:12]}', not a full hash")
 
 
+def test_a_rule_that_is_not_utf_8_is_an_error(tmp_path, repositories):
+    rule = tmp_path / "rule.toml"
+    rule.write_bytes(b"# \xff\n")
+    assert "is no valid TOML" in failure(rule, repositories)
+
+
 def test_a_missing_rule_is_an_error(tmp_path, repositories):
     assert "cannot be read" in failure(tmp_path / "absent.toml", repositories)
 
@@ -414,13 +496,32 @@ def test_a_missing_rule_is_an_error(tmp_path, repositories):
 # The committed rule
 
 
-def test_the_committed_rule_has_its_form():
+def test_the_stretches_of_the_committed_rule_never_change():
+    """A failure here means that a boundary moved, which the rule forbids; never adapt these values."""
     cores = cut_rule.load_rule(COMMITTED_RULE)
-    assert list(cores) == ["gettsim", "oasislmf", "delib-testbed"]
-    for core in cores.values():
-        assert core["repository"].startswith("https://github.com/")
-        for stretch in STRETCHES:
-            assert all(cut_rule.FULL_HASH.fullmatch(core[stretch][key]) for key in ("first", "last"))
+    assert {name: core["repository"] for name, core in cores.items()} == {
+        "gettsim": "https://github.com/ttsim-dev/gettsim",
+        "oasislmf": "https://github.com/OasisLMF/OasisLMF",
+        "delib-testbed": "https://github.com/Degelmann-Solutions/delib-testbed"}
+    keys = ("first", "last", "revisions")
+    assert {name: [tuple(core[stretch][key] for key in keys) for stretch in STRETCHES]
+            for name, core in cores.items()} == {
+        "gettsim": [
+            ("1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3", "a915aaed9539b6090d61d357af70584210e50d57", 35),
+            ("afb16ed776e60ed9ce07968a349cb1d4db5e835f", "d1f7b3ff464a74600892d8d42bb7635e3d32c575", 40),
+            ("d1f7b3ff464a74600892d8d42bb7635e3d32c575", "245ee83f9186e2aecdd787e021e4594e52be8e44", 60),
+        ],
+        "oasislmf": [
+            ("75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b", "1153de88863b2356a900e1249681a5feb086fc61", 100),
+            ("94650191371857517f859ebabeb7a8acce3373b7", "9f8a08bf82a319206224b56bd5064a35d2b16a5a", 135),
+            ("066586bbe817a4fb2ba0b42b64f61ad6a31fea2c", "5922b7b51a24308008a6178be50f013bc7e16e55", 180),
+        ],
+        "delib-testbed": [
+            ("3efd34e37467ee6fcbce5094d8d8e6e6ad91d8f3", "6c6596c3dfcacf3904ab92d40533413778f33424", 148),
+            ("6c6596c3dfcacf3904ab92d40533413778f33424", "822aab0bb75db1714f95111ad4d0bd6a1f099317", 222),
+            ("822aab0bb75db1714f95111ad4d0bd6a1f099317", "d04550742f1928d1a2318e7a29c4497eed3c6f84", 371),
+        ],
+    }
 
 
 def test_the_development_stretch_of_gettsim_is_the_one_its_adapter_fetches():

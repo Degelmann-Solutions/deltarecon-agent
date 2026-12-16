@@ -73,10 +73,11 @@ uv run deltarecon run runs/kindergeld/first/request.json \
 the development of the agent and which part is held back to measure it. The three cores are
 GETTSIM, [OasisLMF](https://github.com/OasisLMF/OasisLMF) and
 [`delib-testbed`](https://github.com/Degelmann-Solutions/delib-testbed). Per core the rule names
-three stretches of the first-parent chain, `development`, `measurement` and `acceptance`, oldest
-first, each by its first and last commit and its number of revisions, and a target length by
-which every stretch is cut into sections. Its header says how it counts, what each set is for,
-and what may still change.
+three stretches, `development`, `measurement` and `acceptance`, oldest first, and a target length
+by which every stretch is cut into sections. A stretch is the first-parent chain from its last
+commit back to its first one; the rule gives both commits and the number of revisions. Its
+header says how it counts, what each set is for, what happens when a state does not run, and
+what may still change.
 
 `cases/cut_rule.py` checks the rule against the clones and derives every section from it. It
 prints every section of each stretch with its revisions and its first and last commit, then

@@ -52,9 +52,10 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
 |---|---|---|
 | Adapter of a core: the classes for DeltaRecon's protocol, the worker, the stage lists, the domain text, the lock of each pinned environment, the scripts that fetch and build | `cores/<core>/` | yes |
 | Tests of an adapter | `tests/cores/<core>/` | yes |
+| Tests of the cut rule and its check script | `tests/cases/` | yes |
 | Clone of a core | `/repositories/` | no |
 | Pinned environment of a core | `/environments/` | no |
-| Cut rule (the commits that bound each stretch of a core) and the script that derives a case list from a walk result | `cases/` | yes |
+| Cut rule (the commits that bound each stretch of a core), the script that checks it, and the script that derives a case list from a walk result | `cases/` | yes |
 | Case list of a development stretch | `cases/<core>/` | yes |
 | Output of a development stretch: walk folders and runs | `runs/` | no, only the hash of each walk result |
 | Case lists of the held-back sets | outside the working tree | no, only the hash of each list |
@@ -64,6 +65,6 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
 - DeltaRecon stays as it is. If its protocol or one of its commands does not fit a core, write that down as a finding for the DeltaRecon repository instead of bending the adapter around it.
 - The default tests of an adapter run on a small history written for the tests. A test that needs the real clone carries the marker `real_core` and gets the clone through the fetch script.
 - Work on adapters, walks and case lists belongs to step 2: its commits carry `Step: 2`.
-- The cut rule is committed before the first walk of any stretch, so that the public history shows that the boundaries stood before the result of any walk. An adjustment changes only a target length; it is a commit of its own that states its reason and the numbers seen, at most one per core.
+- The cut rule is committed and pushed before the first walk of any stretch, so that the public history shows that the boundaries stood before the result of any walk. An adjustment changes only a target length; it is a commit of its own that states its reason and the numbers seen, at most one per core and before step 7.
 - The case lists of the held-back sets are written before step 7. The hash of each list is committed under `cases/`.
-- The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it.
+- The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it. The held-back history is closed to it too: it reads no message and no diff of a revision in a measurement or acceptance stretch, neither in a clone nor on GitHub.
