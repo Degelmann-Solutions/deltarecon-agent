@@ -46,7 +46,7 @@ An agent that explains release deviations: given two results of a Life valuation
 
 ## Cores and cases
 
-The agent is developed and measured on cores that other people wrote. What belongs to that work, where it lies, and whether it is in Git:
+The agent is developed and measured on three cores: GETTSIM and OasisLMF, which other people wrote, and `delib-testbed`, our own test bed built from lifelib. What belongs to that work, where it lies, and whether it is in Git:
 
 | What | Where | In Git |
 |---|---|---|
@@ -64,6 +64,6 @@ The agent is developed and measured on cores that other people wrote. What belon
 - DeltaRecon stays as it is. If its protocol or one of its commands does not fit a core, write that down as a finding for the DeltaRecon repository instead of bending the adapter around it.
 - The default tests of an adapter run on a small history written for the tests. A test that needs the real clone carries the marker `real_core` and gets the clone through the fetch script.
 - Work on adapters, walks and case lists belongs to step 2: its commits carry `Step: 2`.
-- The cut rule is committed before the first walk of any stretch, so that the public history shows that the boundaries stood before any result. An adjustment is a second commit that states its reason and the numbers seen.
+- The cut rule is committed before the first walk of any stretch, so that the public history shows that the boundaries stood before the result of any walk. An adjustment changes only a target length; it is a commit of its own that states its reason and the numbers seen, at most one per core.
 - The case lists of the held-back sets are written before step 7. The hash of each list is committed under `cases/`.
 - The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it.
