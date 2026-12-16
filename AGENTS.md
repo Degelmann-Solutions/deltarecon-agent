@@ -1,5 +1,5 @@
 <!-- bmad:context -->
-<!-- Verified 2026-12-15 against 85d9493. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
+<!-- Verified 2026-12-16 against 06c9ebd. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
 
 ## deltarecon-agent
 
@@ -9,7 +9,7 @@ An agent that explains release deviations: given two results of a Life valuation
 
 - Write everything in the repository in English: code, comments, docs, commit messages. The conversation may be German; it never changes the language of artifacts.
 - This repository is public. Never name insurers, vendors, clients, or anything from client work; never commit BMad files, planning output, or `.input/` material. Summarize planning decisions in English; never copy them verbatim.
-- Never commit files or diff hunks of an analysed repository, whatever its licence. Reference them by repository URL and commit hash, and fetch them by script into `/repositories/`.
+- Never commit files or diff hunks of an analysed repository, whatever its licence. Reference them by repository URL and commit hash, and clone them only into `repositories/`, which Git ignores: with the fetch script of the adapter, or with the command in the README until a core has an adapter.
 - Never push to `main`; every change goes through a pull request.
 - Steps that act outside the working tree (pushing, opening PRs, creating repositories, changing visibility, publishing) run only in the main session and only after the maintainer says go. A delegated agent never runs them.
 - Model runs (episodes, measurement runs) are free to start while they are billed through the subscription. Ask before any run billed per token through an API key.
@@ -21,7 +21,7 @@ An agent that explains release deviations: given two results of a Life valuation
 - `uv run pytest` runs the default suite. It reads no file of a core and uses no network.
 - `uv run pytest -m real_core` runs the tests on the real cores. They need the clone and the pinned environment of a core; the test session creates both with `uv run python cores/gettsim/fetch.py` and `uv run python cores/gettsim/build_environment.py`.
 - Run a core through DeltaRecon with `--engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim` on `uv run deltarecon request`, `run`, `replay`, `regression`, `derive`, `walk` or `search`.
-- Run the full test suite for code changes. A commit that only touches docs or data does not need it.
+- Run the full test suite for code changes. A commit that only touches docs or data does not need it. The exception is `cases/cut_rule.toml`: the suite pins its stretches. After a change there, also run `uv run python cases/cut_rule.py`, which checks the rule against the clones; the suite does not.
 - After any amend, rebase, or squash of a commit that will be pushed, run the full test suite again on the result before the push.
 - Change the text of a pull request with `gh api -X PATCH "repos/{owner}/{repo}/pulls/<number>" -F body=@<file>`, never with `gh pr edit`: here that command fails on a GraphQL error about Projects (classic) and changes nothing.
 
