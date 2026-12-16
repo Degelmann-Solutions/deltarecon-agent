@@ -1,6 +1,7 @@
 # The cut rule: which part of the history of each core serves the development of the agent and
 # which part is held back to measure it. The script cut_rule.py beside this file checks the rule
-# against the clones of the cores and derives every section from it; no section is listed by hand.
+# against the clones of the cores and derives the sections from it, before any move described below;
+# no section is listed by hand.
 #
 # Terms. Each commit of a core is a state, and a revision leads from a state to the state that
 # follows it. A stretch is the first-parent chain from its last state back to its first state; the
@@ -11,9 +12,9 @@
 #
 # Sets. Each core has three stretches, oldest first:
 # - development: the agent is developed on it; its walks, runs and transcripts are read freely.
-# - measurement: held back from the work on the agent. It is run only to measure the agent (step 9
-#   of the build process) and to repeat that measurement when the model or the prompt changes
-#   (step 15).
+# - measurement: held back from the work on the agent. The agent is run on it only to be measured
+#   (step 9 of the build process) and to repeat that measurement when the model or the prompt
+#   changes (step 15).
 # - acceptance: held back until the acceptance run, which judges the agent against the threshold
 #   (step 12).
 # All three stretches are walked before step 7, because the case lists come from the walks. A walk
@@ -33,25 +34,27 @@
 # sections. Section k, for k = 1 to n, covers the revisions floor((k - 1) * N / n) + 1 to
 # floor(k * N / n), counted from the first state of the stretch. A section begins at the state
 # that precedes its first revision and ends at the state its last revision leads to, so the last
-# state of a section is the first state of the next. Every revision lies in exactly one section,
-# and the lengths of the sections of a stretch differ by at most one revision. The threshold is
-# tied to these sections.
+# state of a section is the first state of the next. Before any move, every revision lies in exactly
+# one section, and the lengths of the sections of a stretch differ by at most one revision.
 #
-# States that do not run. Which states run is known only after a walk, so what follows from it is
-# fixed here. If the state between two sections does not run, the boundary moves to the next later
-# state that runs, for both sections. The first state of a stretch is treated the same way. The last
-# state of a stretch has no later state in the stretch; there the boundary moves to the nearest
-# earlier state that runs. The stretches themselves stay as they are: revisions cut off at their
-# ends are in no section, and a section left without a revision is dropped. Every move is reported.
-# The script prints the sections before any move.
+# States that do not run. A state runs for a stage when its run of that stage, on the input data
+# the walk uses, ends with the outcome succeeded in DeltaRecon; one model point that fails is
+# enough for it not to run. Which states run is known only after a walk, so what follows from it
+# is fixed here, for each stage on its own. A boundary whose state does not run moves to the next
+# later state of the stretch that runs, or, where there is none, to the nearest earlier one. It
+# moves for both sections it separates. The stretches themselves stay as they are: revisions cut
+# off at their ends are in no section, and a section left without a revision is dropped. The
+# threshold is tied to the sections after the moves. Every move is reported together with the
+# results of its set. The script knows no walk and prints the sections before any move.
 #
 # Merged sections. For the curve of the advantage of the agent over the length of a section and
-# the density of its changes, adjacent sections are merged. With n sections the sizes are
-# m = 2, 4, 6, 8 and so on in steps of two while m < n, then m = n once, the whole stretch; a
-# stretch of one section is not merged. At size m, group j covers the sections (j - 1) * m + 1 to
-# j * m, for j = 1 to floor(n / m), counted from the oldest; an incomplete last group is dropped at
-# that size. The groups follow the numbers the sections have before any move. Merged sections are
-# reported apart and never count towards the threshold.
+# the density of its changes, adjacent sections are merged. With n sections the sizes are m = 2,
+# 4, 6, 8 and so on in steps of two while m < n, then m = n once, the whole stretch; a stretch of
+# one section is not merged. At size m, group j covers the sections (j - 1) * m + 1 to j * m, for
+# j = 1 to floor(n / m), counted from the oldest; an incomplete last group is dropped at that
+# size. The groups follow the numbers the sections have before any move. A group covers the
+# revisions its sections cover after the moves; a group left without a revision is dropped. Merged
+# sections are reported apart and never count towards the threshold.
 #
 # The key of a core is the name of its clone under repositories/. Every state is a full hash.
 
