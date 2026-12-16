@@ -1,0 +1,36 @@
+[project]
+name = "deltarecon-agent"
+version = "0.0.0"
+description = "An agent that explains release deviations with deterministic commands of DeltaRecon"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = "==3.14.9"
+dependencies = []
+
+# DeltaRecon is public and not on PyPI: it is taken from its repository at one revision. The
+# adapters under cores/ are built against the protocol module of that revision. pandas and PyYAML
+# come with DeltaRecon; they are named because the tests run the worker of an adapter with them.
+[dependency-groups]
+dev = [
+    "degelmann-deltarecon",
+    "pandas>=3.0.6",
+    "pytest>=8",
+    "pyyaml>=6",
+]
+
+[tool.uv]
+package = false
+python-preference = "only-managed"
+
+[tool.uv.sources]
+degelmann-deltarecon = { git = "https://github.com/Degelmann-Solutions/deltarecon", rev = "2d4c762447ab56b6c3091c052bd26ee9c1e77f58" }
+
+# A test marked real_core reads the clone of a core under repositories/ and computes in the
+# environment under environments/. It is deselected by default; run it with
+# `uv run pytest -m real_core` after the fetch and build scripts of the core.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib -m 'not real_core'"
+markers = [
+    "real_core: reads the clone of a core and computes in its pinned environment",
+]

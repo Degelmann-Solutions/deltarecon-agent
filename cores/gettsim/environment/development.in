@@ -1,0 +1,27 @@
+# The environment the worker of the GETTSIM adapter computes the development stretch in
+# (1f11c71, 2020-11-11, to a915aae, 2022-01-14).
+#
+# The names are the run requirements the core declares over the whole stretch, and numpy, which
+# pandas brings. The versions are those of the cut-off date 2020-11-12, the day after the first
+# state, with one exception: PyYAML. The core reads its parameter files with `yaml.CLoader`.
+# PyYAML 5.3.1, the version of the cut-off date, is built from source on Linux, and a build
+# without libyaml has no `CLoader`; the built distribution of 5.4.1 has it.
+#
+# development.lock is compiled from this file:
+#
+#     uv pip compile cores/gettsim/environment/development.in --python-version 3.8.20 \
+#         --python-platform x86_64-manylinux2014 --exclude-newer 2020-11-13T00:00:00Z \
+#         --exclude-newer-package pyyaml=2021-01-21T00:00:00Z --generate-hashes --no-annotate \
+#         --output-file cores/gettsim/environment/development.lock
+#
+# The two times are the end of the cut-off date and the end of the day PyYAML 5.4.1 was
+# published, in UTC. build_environment.py installs the lock with the same two times, so that a
+# distribution that has to be built from source is built with the tools of the cut-off date.
+bokeh
+networkx
+numpy
+pandas
+pydot
+pygments
+pytest
+pyyaml==5.4.1

@@ -1,5 +1,5 @@
 <!-- bmad:context -->
-<!-- Verified 2026-12-09 against 735ccde. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
+<!-- Verified 2026-12-15 against 85d9493. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
 
 ## deltarecon-agent
 
@@ -17,9 +17,13 @@ An agent that explains release deviations: given two results of a Life valuation
 
 ## Running and verifying
 
-- TODO: no `pyproject.toml` yet. Decided stack: Python `==3.14.9` with uv, as in DeltaRecon. Run tools through `uv run`, never a bare `python` or `pytest`.
+- Python `==3.14.9` with uv, as in DeltaRecon. `uv sync` installs pytest and DeltaRecon at a pinned revision. Run tools through `uv run`, never a bare `python` or `pytest`.
+- `uv run pytest` runs the default suite. It reads no file of a core and uses no network.
+- `uv run pytest -m real_core` runs the tests on the real cores. They need the clone and the pinned environment of a core; the test session creates both with `uv run python cores/gettsim/fetch.py` and `uv run python cores/gettsim/build_environment.py`.
+- Run a core through DeltaRecon with `--engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim` on `uv run deltarecon request`, `run`, `replay`, `regression`, `derive`, `walk` or `search`.
 - Run the full test suite for code changes. A commit that only touches docs or data does not need it.
 - After any amend, rebase, or squash of a commit that will be pushed, run the full test suite again on the result before the push.
+- Change the text of a pull request with `gh api -X PATCH "repos/{owner}/{repo}/pulls/<number>" -F body=@<file>`, never with `gh pr edit`: here that command fails on a GraphQL error about Projects (classic) and changes nothing.
 
 ## Conventions that differ from defaults
 
@@ -32,10 +36,34 @@ An agent that explains release deviations: given two results of a Life valuation
 ## Known pitfalls
 
 - Never overwrite a pinned expected value to make a test pass.
-- Use actuarial terms only for actuarial objects. Never call a result change a premium contribution ("Beitrag"). Say "change analysis" ("Veränderungsanalyse"), never "movement analysis". Use DeltaRecon's own term "library", never "engine".
-- Actuarial semantics are confirmed with the maintainer before the build, never inferred. This covers the time basis (one projection time for all model points, starting at the valuation date), quantity names, and what counts as a parameter: whatever an insurer sets is a parameter, even when it sits in code.
+- Use actuarial terms only for actuarial objects. Never call a result change a premium contribution ("Beitrag"). Say "change analysis" ("Veränderungsanalyse"), never "movement analysis". Say "core" for the code that computes and "adapter" for the class that connects a core to DeltaRecon. Write "engine" only where an identifier of DeltaRecon says it: `--engine`, `--engine-option`, `engine_version`, the protocol class `Engine`.
+- Actuarial semantics are confirmed with the maintainer before the build, never inferred. This covers the time basis, quantity names, and what counts as a parameter. For a Life valuation chain the time basis is one projection time for all model points, starting at the valuation date. A core of another kind declares its own in its domain text: for GETTSIM a model point has one period, the calendar year of its row, and the year is part of its id. Whatever an insurer sets is a parameter, even when it sits in code. For the adapter of a core the class of a change follows the path it touches, and the domain text says so: a value set by law that stands in a module of the GETTSIM core counts as code.
 - Never assume a lab setting. In practice, two results come first, often only aggregated. Many changes are intended, there is no reference, and every input may change between runs.
 - Make the test bed harder only by making it more realistic, never by withholding what the agent would have in a real development environment (file names, line counts, commit messages).
 - Before stating what DeltaRecon or a model does, read the code. A claim without that check has been wrong before.
 
 <!-- /bmad:context -->
+
+## Cores and cases
+
+The agent is developed and measured on cores that other people wrote. What belongs to that work, where it lies, and whether it is in Git:
+
+| What | Where | In Git |
+|---|---|---|
+| Adapter of a core: the classes for DeltaRecon's protocol, the worker, the stage lists, the domain text, the lock of each pinned environment, the scripts that fetch and build | `cores/<core>/` | yes |
+| Tests of an adapter | `tests/cores/<core>/` | yes |
+| Clone of a core | `/repositories/` | no |
+| Pinned environment of a core | `/environments/` | no |
+| Cut rule (the commits that bound each stretch of a core) and the script that derives a case list from a walk result | `cases/` | yes |
+| Case list of a development stretch | `cases/<core>/` | yes |
+| Output of a development stretch: walk folders and runs | `runs/` | no, only the hash of each walk result |
+| Case lists of the held-back sets | outside the working tree | no, only the hash of each list |
+| Output and transcripts of the held-back sets | outside the working tree | no |
+
+- Package boundary: only the agent is installable. Nothing under `cores/` or `cases/` is part of the package or a dependency of it, the agent imports neither, and neither imports the agent. The measurement code is the one place that imports both sides.
+- DeltaRecon stays as it is. If its protocol or one of its commands does not fit a core, write that down as a finding for the DeltaRecon repository instead of bending the adapter around it.
+- The default tests of an adapter run on a small history written for the tests. A test that needs the real clone carries the marker `real_core` and gets the clone through the fetch script.
+- Work on adapters, walks and case lists belongs to step 2: its commits carry `Step: 2`.
+- The cut rule is committed before the first walk of any stretch, so that the public history shows that the boundaries stood before any result. An adjustment is a second commit that states its reason and the numbers seen.
+- The case lists of the held-back sets are written before step 7. The hash of each list is committed under `cases/`.
+- The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it.
