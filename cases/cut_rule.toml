@@ -16,12 +16,15 @@
 #   (step 15).
 # - acceptance: held back until the acceptance run, which judges the agent against the threshold
 #   (step 12).
+# All three stretches are walked before step 7, because the case lists come from the walks. A walk
+# runs the core, not the agent, and its results for the held-back stretches stay closed to the work
+# on the agent.
 #
 # Counting. Counted are the revisions of a stretch, whether they change a result or not, so the
 # boundaries depend on no result. The boundaries follow format breaks of the cores and shares of
 # the number of revisions; single states of the cores had been run before this rule was
-# committed, no stretch had been walked. The boundaries are not moved afterwards. The number of
-# cases in each set is reported.
+# committed, no stretch had been walked. The boundaries of the stretches are not moved afterwards.
+# The number of cases in each set is reported.
 #
 # Sections. A stretch of N revisions at the target length L of its core has
 #
