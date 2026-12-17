@@ -18,6 +18,16 @@ The acceptance of the adapter, by test:
   has the outcome ``compared``: ``test_the_last_state_runs_on_the_inputs_of_the_first_state``;
 - two runs of one request write the same export, byte for byte:
   ``test_the_first_state_runs_and_is_replayed`` compares the export of the replay.
+
+The acceptance of the elements of a revision, by test:
+
+- ``elements`` splits each revision of the development stretch for ``gettsim_wg``, or refuses
+  one without an element: ``test_the_elements_of_the_development_stretch``;
+- no element gives the export of the state before a revision, all of them that of the state
+  after: ``test_the_empty_and_the_full_set_give_the_states_before_and_after``;
+- the code and parameter elements of a revision on the inputs of the first state give the values
+  of the state after on them: ``test_code_and_parameters_run_on_the_inputs_of_the_first_state``;
+- code and table may stand under different names: ``test_a_rename_in_the_code_alone_or_in_the_table_alone``.
 """
 from __future__ import annotations
 
@@ -29,6 +39,7 @@ import json
 import subprocess
 import sys
 import unicodedata
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -36,6 +47,8 @@ import pytest
 import gettsim_adapter
 import gettsim_stages
 from degelmann.deltarecon.__main__ import main
+from degelmann.deltarecon.elements import split
+from degelmann.deltarecon.protocol import ModelPointFailure, Rejection
 
 pytestmark = pytest.mark.real_core
 
@@ -227,6 +240,135 @@ def test_the_history_of_the_development_stretch(real_core):
     assert classes["478b27a"] == ["parameter"] and classes["a915aae"] == ["code"]
     assert classes["7e9a386"] == ["code", "data"] and classes["28b4dc8"] == []
     assert history.revisions[0].message.startswith("Fix CI (#250)\n")
+
+
+# --- the elements of a revision ------------------------------------------------------------
+
+# The revisions of the development stretch that yield no element for the stage gettsim_wg.
+WITHOUT_ELEMENTS = ("28b4dc8", "1d556b9", "7dc5480", "f0384e3", "0db654d", "fbdb158", "6f33590", "c2de196")
+
+
+def stretch(adapter) -> list[str]:
+    """The 35 revisions of the development stretch, oldest first."""
+    repositories = adapter.repositories_folder(None)
+    first, last = (adapter.describe(STAGES[0], "x", revision, {}, repositories) for revision in (FIRST, LAST))
+    return [revision.id for revision in adapter.history(first, last, repositories).revisions]
+
+
+def outcomes(stage: str, release: dict, enabled: list[dict]) -> dict:
+    """The periods or the failure message of each model point of the state."""
+    adapter = gettsim_adapter.GettsimAdapter(1)
+    found = {}
+    with adapter.open(stage, release, enabled, None, adapter.repositories_folder(None)) as session:
+        for model_point in session.model_point_ids():
+            try:
+                found[model_point] = session.project(model_point)
+            except ModelPointFailure as failure:
+                found[model_point] = str(failure)
+    return found
+
+
+def test_the_elements_of_the_development_stretch(real_core, tmp_path, capsys):
+    """``elements`` on each revision with the stage ``gettsim_wg``: 128 elements in 27 revisions,
+    and a usage error for the other 8. Over the tables of all stages the revisions change 11 hunks."""
+    adapter = gettsim_adapter.GettsimAdapter(1)
+    revisions = stretch(adapter)
+    counts, data, refused = Counter(), Counter(), []
+    for before, revision in zip([FIRST, *revisions], revisions):
+        output = tmp_path / f"{revision}.json"
+        status = command("elements", "--revision", revision, "--stage", "gettsim_wg", "--label", "before",
+                         "--output", output)
+        out, error = capsys.readouterr()
+        if status == 2:
+            assert f"error: the revision {revision} yields no element" in error and not output.exists()
+            refused.append(revision[:7])
+            continue
+        assert status == 0, out + error
+        manifest = stored(output)
+        assert manifest["manifest_id"] == f"elements-{before}-{revision}"
+        counts.update(change["class"] for change in manifest["changes"])
+        data.update(revision[:7] for change in manifest["changes"] if change["class"] == "data")
+    assert refused == list(WITHOUT_ELEMENTS) and len(revisions) - len(refused) == 27
+    assert counts == {"code": 82, "parameter": 43, "data": 3} and data == {"1685e7b": 2, "7e9a386": 1}
+    # The tables of all stages: each path once, whatever stage it is the table of.
+    repositories, hunks = adapter.repositories_folder(None), {}
+    for revision in revisions:
+        for stage in STAGES:
+            for change in split(adapter.revision_files(stage, revision, repositories)):
+                if change["class"] == "data":
+                    hunks[change["id"]] = stage
+    assert len(hunks) == 11
+
+
+@pytest.mark.parametrize("revision, stage", [("780bdae", "gettsim_kiz"), ("aac3c3a", "gettsim_favorability_check"),
+                                             ("1685e7b", "gettsim_wg"), ("7e9a386", "gettsim_wg")])
+def test_the_empty_and_the_full_set_give_the_states_before_and_after(real_core, tmp_path, revision, stage):
+    """The elements on the state before the revision: none of them gives its export, all of them
+    the export of the state after."""
+    exports = {}
+    output = tmp_path / "elements.json"
+    assert command("elements", "--revision", revision, "--stage", stage, "--label", "before", "--output", output) == 0
+    manifest = stored(output)
+    before, after = manifest["manifest_id"].removeprefix("elements-").split("-")
+    for name, state, enabled in (("none", before, []), ("all", before, [c["id"] for c in manifest["changes"]]),
+                                 ("before", before, None), ("after", after, None)):
+        request = tmp_path / name / "request.json"
+        request.parent.mkdir()
+        options = []
+        if enabled is not None:
+            (tmp_path / name / "elements.json").write_bytes(output.read_bytes())
+            options = ["--manifest", tmp_path / name / "elements.json", *(["--enable", *enabled] if enabled else [])]
+        assert command("request", "--revision", state, "--stage", stage, "--label", "before", "--run-id", name,
+                       "--output", request, *options) == 0
+        assert command("run", request) == 0
+        exports[name] = (tmp_path / name / "results.csv").read_bytes()
+    assert exports["none"] == exports["before"] and exports["all"] == exports["after"]
+    if revision in ("780bdae", "1685e7b"):
+        assert exports["before"] != exports["after"]
+
+
+@pytest.mark.parametrize("revision, stage", [("780bdae", "gettsim_kiz"), ("aac3c3a", "gettsim_kindergeld")])
+def test_code_and_parameters_run_on_the_inputs_of_the_first_state(real_core, revision, stage):
+    """The code and parameter elements on the state before the revision with the table of the first
+    state give the values of the state after on that table. ``780bdae`` changes five values there.
+    The table element of ``aac3c3a`` does not apply: its table before is not the one of the first state."""
+    adapter = gettsim_adapter.GettsimAdapter(1)
+    repositories = adapter.repositories_folder(None)
+    files = adapter.revision_files(stage, revision, repositories)
+    changes = split(files)
+    first = adapter.describe(stage, "first", FIRST, {}, repositories)
+    base, state_after = (adapter.state_release(first, state, frozenset({"input_data"}), repositories)
+                         for state in (files.before, files.revision))
+    enabled = [change for change in changes if change["class"] in ("code", "parameter")]
+    assert len(enabled) == 10
+    values, before, after = (outcomes(stage, release, chosen)
+                             for release, chosen in ((base, enabled), (base, []), (state_after, [])))
+    assert values == after
+    changed = [model_point for model_point in after if after[model_point] != before[model_point]]
+    assert len(changed) == (5 if revision == "780bdae" else 0)
+    if revision == "aac3c3a":
+        (table,) = [change for change in changes if change["class"] == "data"]
+        with pytest.raises(Rejection) as raised:
+            outcomes(stage, base, [table])
+        assert (raised.value.code, raised.value.change_ids) == ("invalid_manifest", [table["id"]])
+
+
+def test_a_rename_in_the_code_alone_or_in_the_table_alone(real_core):
+    """``7e9a386`` renames a column in the code and in the table of ``gettsim_alg2``. Its code
+    elements without the table element, and the table element without them, run on the own table
+    of the state before and give its values."""
+    adapter = gettsim_adapter.GettsimAdapter(1)
+    repositories = adapter.repositories_folder(None)
+    files = adapter.revision_files("gettsim_alg2", "7e9a386", repositories)
+    changes = split(files)
+    code = [change for change in changes if change["class"] == "code"]
+    table = [change for change in changes if change["class"] == "data"]
+    assert (len(code), len(table), len(changes)) == (17, 1, 18)
+    base = adapter.describe("gettsim_alg2", "before", files.before, {}, repositories)
+    before = outcomes("gettsim_alg2", base, [])
+    assert all(not isinstance(outcome, str) for outcome in before.values())
+    assert outcomes("gettsim_alg2", base, code) == before
+    assert outcomes("gettsim_alg2", base, table) == before
 
 
 def assigned(tree: ast.AST, name: str) -> list[str]:

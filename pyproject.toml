@@ -8,8 +8,9 @@ requires-python = "==3.14.9"
 dependencies = []
 
 # DeltaRecon is public and not on PyPI: it is taken from its repository at one revision. The
-# adapters under cores/ are built against the protocol module of that revision. pandas and PyYAML
-# come with DeltaRecon; they are named because the tests run the worker of an adapter with them.
+# adapters under cores/ are built against the protocol and the elements module of that revision.
+# pandas and PyYAML come with DeltaRecon; they are named because the tests run the worker of an
+# adapter with them.
 [dependency-groups]
 dev = [
     "degelmann-deltarecon",
@@ -23,7 +24,7 @@ package = false
 python-preference = "only-managed"
 
 [tool.uv.sources]
-degelmann-deltarecon = { git = "https://github.com/Degelmann-Solutions/deltarecon", rev = "2d4c762447ab56b6c3091c052bd26ee9c1e77f58" }
+degelmann-deltarecon = { git = "https://github.com/Degelmann-Solutions/deltarecon", rev = "ad66287d0d09f8ce454a2c6039bfe43065257cb6" }
 
 # A test marked real_core reads the clone of a core under repositories/ and computes in the
 # environment under environments/. It is deselected by default; run it with

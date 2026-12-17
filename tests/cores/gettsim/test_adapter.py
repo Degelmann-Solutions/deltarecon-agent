@@ -22,6 +22,22 @@ The behaviours of the adapter, each with the tests that hold it:
 - prepared inputs: ``test_every_stage_runs_at_the_first_state`` computes its expectation
   from the preparation written out in ``conftest.PREPARATION``;
   ``test_the_preparation_of_the_first_state_is_declared`` holds the stage lists against it.
+- the files of a revision: ``test_the_files_of_a_revision_are_those_the_stage_uses``,
+  ``test_paths_the_stage_does_not_use_are_left_out``,
+  ``test_a_revision_without_a_state_before_it_is_an_unknown_reference``,
+  ``test_a_shallow_clone_has_no_files_of_a_revision``,
+  ``test_a_revision_whose_content_the_clone_lacks_is_refused``
+- a subset of the elements of a revision:
+  ``test_the_empty_set_gives_the_state_before_and_the_full_set_the_state_after``,
+  ``test_part_of_a_revision_gives_its_own_effect_alone``, ``test_an_added_and_a_deleted_module``,
+  ``test_a_subset_run_is_replayed_exactly``; its table:
+  ``test_a_table_element_applies_to_the_table_the_worker_reads``,
+  ``test_a_table_element_on_another_table_is_refused``,
+  ``test_a_table_file_only_deleted_or_only_added``; its names:
+  ``test_a_full_rename_runs_under_the_new_names``,
+  ``test_half_a_rename_passes_the_name_of_the_base_release``,
+  ``test_code_and_table_may_use_different_names``; a set that does not apply:
+  ``test_a_mixed_or_faulty_set_of_elements_is_refused``
 """
 from __future__ import annotations
 
@@ -29,6 +45,7 @@ import ast
 import csv
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,7 +57,8 @@ import gettsim_adapter
 import gettsim_stages
 import gettsim_worker
 from degelmann.deltarecon.documents import CHANGES_SCHEMA, document_bytes, schema_errors
-from degelmann.deltarecon.protocol import Rejection, UsageError
+from degelmann.deltarecon.elements import split
+from degelmann.deltarecon.protocol import ModelPointFailure, Rejection, UsageError
 
 CORE = Path(gettsim_adapter.__file__).resolve().parent
 STAGES = list(gettsim_stages.STAGES)
@@ -640,12 +658,313 @@ def test_the_class_of_a_path(path, expected):
     assert gettsim_adapter.path_class(path) == expected
 
 
+# --- the elements of a revision ----------------------------------------------------------------
+
+FORMULA, NAMES, PARAMETERS = "gettsim/formula.py", "gettsim/names.py", "gettsim/parameters/standin.yaml"
+NEW_MODULE, OLD_MODULE = "gettsim/extra_new.py", "gettsim/extra_old.py"
+
+
+def table_path(file: str) -> str:
+    return f"{gettsim_stages.TABLE_FOLDER}/{file}"
+
+
+def committed(standin, name: str, path: str) -> bytes | None:
+    """The content of ``path`` at the state ``name``, read with Git; ``None`` when it has no such file."""
+    done = subprocess.run(["git", "-C", str(standin.clone), "show", f"{standin.revisions[name]}:{path}"],
+                          capture_output=True)
+    return done.stdout if done.returncode == 0 else None
+
+
+def split_up(standin, stage: str, name: str) -> list[dict]:
+    """The elements of the revision ``name`` for ``stage``, as the change entries of a manifest."""
+    return split(gettsim_adapter.GettsimAdapter().revision_files(stage, standin.revisions[name], standin.repositories))
+
+
+def element(changes: list[dict], path: str, number: int = 1) -> dict:
+    (found,) = [change for change in changes if change["id"].endswith(f":{path}:{number}")]
+    return found
+
+
+def subset_values(standin, stage: str, release: dict, enabled: list[dict]) -> dict[str, list[float]]:
+    with gettsim_adapter.GettsimAdapter().open(stage, release, enabled, None, standin.repositories) as session:
+        return session_values(session)
+
+
+def refused(standin, stage: str, release: dict, enabled: list[dict]) -> Rejection:
+    with pytest.raises(Rejection) as raised:
+        with gettsim_adapter.GettsimAdapter().open(stage, release, enabled, None, standin.repositories):
+            pass
+    return raised.value
+
+
+def run_elements(deltarecon, folder: Path, stage: str, revision: str, base: str, ids=()) -> dict:
+    """Split ``revision`` into ``folder``, request the state ``base`` with the elements ``ids``
+    enabled, and run it; the response."""
+    folder.mkdir(parents=True)
+    assert deltarecon("elements", "--revision", revision, "--stage", stage, "--label", "N", "--output",
+                      folder / "elements.json") == 0
+    request = folder / "request.json"
+    assert deltarecon("request", "--revision", base, "--stage", stage, "--label", "N", "--run-id",
+                      f"run-{folder.name}", "--output", request, "--manifest", folder / "elements.json",
+                      *(["--enable", *ids] if ids else [])) == 0
+    deltarecon("run", request)
+    return stored(folder / "response.json")
+
+
+def test_the_files_of_a_revision_are_those_the_stage_uses(standin):
+    """A revision named as Git reads it, against its first parent: the files of the classes code
+    and parameter, and the table of the stage under each of its file names, with both contents."""
+    adapter = gettsim_adapter.GettsimAdapter()
+    revision = standin.revisions["parts"]
+    for name in ("parts", revision, revision[:12], "parts~0"):
+        files = adapter.revision_files(CHILD_BENEFIT, name, standin.repositories)
+        assert (files.source, files.before, files.revision) == ("git", standin.revisions["ready"], revision)
+        assert [(file.path, file.change_class) for file in files.files] == [
+            (NEW_MODULE, "code"), (OLD_MODULE, "code"), (FORMULA, "code"), (PARAMETERS, "parameter"),
+            (table_path("test_dfs_kindergeld.csv"), "data")]
+        for file in files.files:
+            assert (file.before, file.after) == (committed(standin, "ready", file.path),
+                                                 committed(standin, "parts", file.path))
+    assert files.files[0].before is None and files.files[1].after is None
+    # A table renamed is a deleted and an added file, both of the stage.
+    files = adapter.revision_files(HOUSING, standin.revisions["r6"], standin.repositories)
+    old, new = (table_path(name) for name in ("test_dfs_wg.csv", "test_dfs_wohngeld.csv"))
+    assert [(file.path, file.change_class, file.before, file.after) for file in files.files] == [
+        (old, "data", committed(standin, "r5", old), None), (new, "data", None, committed(standin, "r6", new))]
+    assert files.left_out == ()
+    # A merge is read against its first parent.
+    files = adapter.revision_files(CHILD_BENEFIT, "main", standin.repositories)
+    assert (files.before, [file.path for file in files.files]) == (standin.revisions["r7"], [PARAMETERS])
+
+
+def test_paths_the_stage_does_not_use_are_left_out(standin):
+    """A path without a class, a table of another stage, and a file whose mode alone changed."""
+    adapter = gettsim_adapter.GettsimAdapter()
+    modes = subprocess.run(["git", "-C", str(standin.clone), "diff-tree", "-r", standin.revisions["ready"],
+                            standin.revisions["parts"], "--", "gettsim/standin.py"], capture_output=True, text=True)
+    old_mode, new_mode, old_blob, new_blob = modes.stdout.split()[:4]
+    assert (old_mode, new_mode) == (":100644", "100755") and old_blob == new_blob
+    files = adapter.revision_files(RENT, standin.revisions["parts"], standin.repositories)
+    assert [file.path for file in files.files] == [NEW_MODULE, OLD_MODULE, FORMULA, PARAMETERS]
+    assert files.left_out == ("docs/guide.txt", "gettsim/standin.py", table_path("test_dfs_kindergeld.csv"),
+                              "gettsim/tests/test_standin.py")
+    files = adapter.revision_files(CHILD_BENEFIT, standin.revisions["r6"], standin.repositories)
+    assert files.files == () and files.left_out == (table_path("test_dfs_wg.csv"), table_path("test_dfs_wohngeld.csv"))
+
+
+def test_a_revision_without_a_state_before_it_is_an_unknown_reference(standin, deltarecon, tmp_path, capsys):
+    adapter = gettsim_adapter.GettsimAdapter()
+    for name, reason in ((standin.revisions["r0"], "there is no state before it"),
+                         ("0123456789abcdef0123456789abcdef01234567", "holds no commit named"),
+                         ("no-such-branch", "holds no commit named")):
+        with pytest.raises(Rejection) as raised:
+            adapter.revision_files(CHILD_BENEFIT, name, standin.repositories)
+        assert raised.value.code == "unknown_reference" and reason in raised.value.message
+        capsys.readouterr()
+        assert deltarecon("elements", "--revision", name, "--stage", CHILD_BENEFIT, "--label", "N", "--output",
+                          tmp_path / "elements.json") == 1
+        assert capsys.readouterr().out.startswith("elements: rejected\ndiagnostic: unknown_reference: ")
+        assert not (tmp_path / "elements.json").exists()
+
+
+def test_a_shallow_clone_has_no_files_of_a_revision(standin, tmp_path):
+    """The cut is found before the name is read: also a name the shallow clone lacks is a usage error."""
+    shallow = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", "parts", f"file://{standin.clone}",
+                    str(shallow / "gettsim")], check=True, capture_output=True)
+    for name in ("parts", standin.revisions["r1"], "no-such-branch"):
+        with pytest.raises(UsageError, match="is cut off"):
+            gettsim_adapter.GettsimAdapter().revision_files(CHILD_BENEFIT, name, shallow)
+
+
+def test_the_empty_set_gives_the_state_before_and_the_full_set_the_state_after(standin, deltarecon, tmp_path):
+    ids = [change["id"] for change in split_up(standin, CHILD_BENEFIT, "parts")]
+    assert len(ids) == 6
+    exports = {}
+    for name, enabled in (("none", []), ("all", ids)):
+        response = run_elements(deltarecon, tmp_path / name, CHILD_BENEFIT, "parts", standin.revisions["ready"],
+                                enabled)
+        assert response["outcome"] == "succeeded", response.get("diagnostics")
+        assert stored(tmp_path / name / "request.json")["changes"]["enabled"] == enabled
+        exports[name] = (tmp_path / name / "results.csv").read_bytes()
+    for name in ("ready", "parts"):
+        recorded(deltarecon, tmp_path / name, CHILD_BENEFIT, standin.revisions[name])
+        exports[name] = (tmp_path / name / "results.csv").read_bytes()
+    assert exports["none"] == exports["ready"] and exports["all"] == exports["parts"]
+    assert exports["ready"] != exports["parts"]
+    assert export(tmp_path / "all" / "results.csv")[1] == standin.expected(CHILD_BENEFIT, "parts")
+
+
+def test_part_of_a_revision_gives_its_own_effect_alone(standin):
+    """One of the two hunks of a module, and a parameter without the code."""
+    changes, release = split_up(standin, CHILD_BENEFIT, "parts"), standin.release("N", "ready")
+    parts = {"factor": (element(changes, FORMULA, 1), standin.spec("ready", factor=2)),
+             "offset": (element(changes, FORMULA, 2), standin.spec("ready", offset=standin.spec("parts").offset)),
+             "rate": (element(changes, PARAMETERS), standin.spec("ready", rate=3))}
+    seen = [standin.expected(CHILD_BENEFIT, "ready")]
+    for name, (change, state) in parts.items():
+        values = subset_values(standin, CHILD_BENEFIT, release, [change])
+        assert values == standin.expected(CHILD_BENEFIT, state), name
+        assert values not in seen, name
+        seen.append(values)
+    both = subset_values(standin, CHILD_BENEFIT, release, [element(changes, FORMULA, 1), element(changes, FORMULA, 2)])
+    assert both == standin.expected(CHILD_BENEFIT, standin.spec("ready", factor=2, offset=standin.spec("parts").offset))
+
+
+def test_a_table_element_applies_to_the_table_the_worker_reads(standin, scratch):
+    """The table before the revision is the one of the input-data commit, not the copy in the
+    package of the state commit: with the same file name and content the element applies, and
+    the worker reads the changed table."""
+    table = element(split_up(standin, CHILD_BENEFIT, "parts"), table_path("test_dfs_kindergeld.csv"))
+    values = subset_values(standin, CHILD_BENEFIT, standin.release("N", "ready", "r0"), [table])
+    assert values == standin.expected(CHILD_BENEFIT, "ready", "parts") and len(values) == 7
+    # The state commit r3 holds the changed table in its package already; the input data of r2 is
+    # the table before r3.
+    table = element(split_up(standin, CHILD_BENEFIT, "r3"), table_path("test_dfs_kindergeld.csv"))
+    path = table["realisation"]["path"]
+    assert committed(standin, "r3", path) != committed(standin, "r2", path)
+    values = subset_values(standin, CHILD_BENEFIT, standin.release("N", "r3", "r2"), [table])
+    assert values == standin.expected(CHILD_BENEFIT, "r3") and len(values) == 7
+    assert list(scratch.iterdir()) == []
+
+
+def test_a_table_element_on_another_table_is_refused(standin, scratch):
+    """The input data holds the table under another file name, or with another content."""
+    moved = split_up(standin, HOUSING, "moved")
+    for path in ("test_dfs_wg.csv", "test_dfs_wohngeld.csv"):
+        change = element(moved, table_path(path))
+        rejection = refused(standin, HOUSING, standin.release("N", "r0", "r6"), [change])
+        assert (rejection.code, rejection.change_ids) == ("invalid_manifest", [change["id"]])
+        assert "is not the file before the revision" in rejection.message
+    change = element(split_up(standin, CHILD_BENEFIT, "r3"), table_path("test_dfs_kindergeld.csv"))
+    rejection = refused(standin, CHILD_BENEFIT, standin.release("N", "r2", "r3"), [change])
+    assert (rejection.code, rejection.change_ids) == ("invalid_manifest", [change["id"]])
+    assert list(scratch.iterdir()) == []  # nothing was restored
+
+
+def test_a_full_rename_runs_under_the_new_names(standin):
+    """Every element of a revision that renames a column, or the file of a table: the names that
+    stand in the content apply, and the results are those of the state after."""
+    changes = split_up(standin, RENT, "r4")
+    assert [change["realisation"]["path"] for change in changes] == [NAMES, table_path("test_dfs_alg2.csv")]
+    assert subset_values(standin, RENT, standin.release("N", "r3"), changes) == standin.expected(RENT, "r4")
+    values = subset_values(standin, HOUSING, standin.release("N", "r0"), split_up(standin, HOUSING, "moved"))
+    assert values == standin.expected(HOUSING, "moved") != standin.expected(HOUSING, "r0")
+
+
+def test_half_a_rename_passes_the_name_of_the_base_release(standin):
+    """The code holds both names of a column: the name of the base release is passed, and what the
+    core then raises fails the model points."""
+    changes, release = split_up(standin, FAVORABILITY, "r5"), standin.release("N", "r4")
+    assert [change["realisation"]["path"] for change in changes] == [
+        NAMES, NAMES, table_path("test_dfs_favorability_check.csv")]
+    for stage, number, what, message in (
+            (FAVORABILITY, 1, "eink_st_tu", "knows no column kindergeld_m_tu_basis"),
+            (CHILD_BENEFIT, 2, "kindergeld_m_tu_basis", "knows no target kindergeld_m_tu_basis")):
+        change = element(split_up(standin, stage, "r5"), NAMES, number)
+        with gettsim_adapter.GettsimAdapter().open(stage, release, [change], None, standin.repositories) as session:
+            for model_point in session.model_point_ids():
+                year = model_point.rsplit("/", 1)[1]
+                with pytest.raises(ModelPointFailure) as failure:
+                    session.project(model_point)
+                assert str(failure.value) == f"The year {year}: {what} raised ValueError: the stand-in core {message}"
+
+
+def test_a_table_file_only_deleted_or_only_added(standin, deltarecon, tmp_path):
+    """Deleted alone, no file of the table is left and the run ends with an error. Added alone,
+    both files stand, and the file of the base release is read."""
+    moved, release = split_up(standin, HOUSING, "moved"), standin.release("N", "r0")
+    added = element(moved, table_path("test_dfs_wohngeld.csv"))
+    assert subset_values(standin, HOUSING, release, [added]) == standin.expected(HOUSING, "r0")
+    deleted = element(moved, table_path("test_dfs_wg.csv"))
+    response = run_elements(deltarecon, tmp_path / "deleted", HOUSING, "moved", standin.revisions["r0"],
+                            [deleted["id"]])
+    assert response["outcome"] == "error"
+    assert response["diagnostics"] == [{"code": "state_not_readable", "message": (
+        "RuntimeError: the enabled elements leave no table of the stage gettsim_wg: "
+        "gettsim/tests/test_data/test_dfs_wg.csv is deleted, and no other file name of the table is present")}]
+
+
+def test_a_mixed_or_faulty_set_of_elements_is_refused(standin, scratch):
+    """An element with a revision, elements of two revisions, and an element of another source;
+    ``run`` refuses a manifest that mixes the two types before, so ``open`` is called here."""
+    release, parts = standin.release("N", "ready"), split_up(standin, CHILD_BENEFIT, "parts")
+    (revision,) = enabled_changes(standin, "r1")
+    rejection = refused(standin, CHILD_BENEFIT, release, [parts[0], revision])
+    assert (rejection.code, rejection.change_ids) == ("invalid_manifest", ["r1"])
+    other = split_up(standin, CHILD_BENEFIT, "r3")[0]
+    rejection = refused(standin, CHILD_BENEFIT, release, [parts[0], other])
+    assert (rejection.code, rejection.change_ids) == ("invalid_manifest", [other["id"]])
+    foreign = json.loads(json.dumps(parts[1]))
+    foreign["realisation"]["source"] = "toy_folders"
+    rejection = refused(standin, CHILD_BENEFIT, release, [parts[0], foreign])
+    assert (rejection.code, rejection.change_ids) == ("unsupported_realisation", [foreign["id"]])
+    # An element of a path the revision leaves out.
+    faulty = json.loads(json.dumps(parts[0]))
+    faulty["realisation"]["path"] = "gettsim/standin.py"
+    rejection = refused(standin, CHILD_BENEFIT, release, [faulty])
+    assert (rejection.code, rejection.change_ids) == ("invalid_manifest", [faulty["id"]])
+    assert list(scratch.iterdir()) == []  # nothing was restored
+
+
+def test_a_subset_run_is_replayed_exactly(standin, deltarecon, tmp_path):
+    changes = split_up(standin, CHILD_BENEFIT, "parts")
+    enabled = [element(changes, FORMULA, 2)["id"], element(changes, table_path("test_dfs_kindergeld.csv"))["id"]]
+    response = run_elements(deltarecon, tmp_path / "run", CHILD_BENEFIT, "parts", standin.revisions["ready"], enabled)
+    assert response["outcome"] == "succeeded"
+    assert deltarecon("replay", tmp_path / "run" / "run-record.json") == 0
+    assert stored(tmp_path / "run" / "replay-record.json")["outcome"] == "reproduced_exactly"
+    assert (tmp_path / "run" / "results.csv").read_bytes() == (tmp_path / "run" / "replay" / "results.csv").read_bytes()
+
+
+def test_code_and_table_may_use_different_names(standin):
+    """The code elements of a rename without the table element, and the reverse: code and table
+    are judged each for itself, and each side is addressed by its own name."""
+    changes, release = split_up(standin, RENT, "r4"), standin.release("N", "r3")
+    for change in changes:
+        assert subset_values(standin, RENT, release, [change]) == standin.expected(RENT, "r3"), change["id"]
+
+
+def test_an_added_and_a_deleted_module(standin, scratch):
+    """Each element alone and both: the added module is there, the deleted one is gone."""
+    changes, release = split_up(standin, CHILD_BENEFIT, "parts"), standin.release("N", "ready")
+    old, new = standin.spec("ready").extras, standin.spec("parts").extras
+    for enabled, extras in (([NEW_MODULE], old + new), ([OLD_MODULE], ()), ([NEW_MODULE, OLD_MODULE], new)):
+        adapter = gettsim_adapter.GettsimAdapter()
+        with adapter.open(CHILD_BENEFIT, release, [element(changes, path) for path in enabled], None,
+                          standin.repositories) as session:
+            (folder,) = scratch.iterdir()
+            package = folder / "state" / "gettsim"
+            assert sorted(path.name for path in package.glob("extra_*.py")) == sorted(
+                f"extra_{name}.py" for name, _ in extras)
+            assert session_values(session) == standin.expected(CHILD_BENEFIT, standin.spec("ready", extras=extras))
+    assert list(scratch.iterdir()) == []
+
+
+def test_a_revision_whose_content_the_clone_lacks_is_refused(standin, tmp_path):
+    """A file of the revision or of its parent whose content the clone does not hold."""
+    for name, path in (("parts", NEW_MODULE), ("ready", OLD_MODULE)):
+        repositories = tmp_path / name
+        shutil.copytree(standin.clone, repositories / "gettsim")
+        blob = subprocess.run(["git", "-C", str(standin.clone), "rev-parse", f"{standin.revisions[name]}:{path}"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+        loose = repositories / "gettsim" / ".git" / "objects" / blob[:2] / blob[2:]
+        assert loose.is_file()
+        loose.unlink()
+        with pytest.raises(Rejection) as raised:
+            gettsim_adapter.GettsimAdapter().revision_files(CHILD_BENEFIT, "parts", repositories)
+        assert raised.value.code == "unknown_reference"
+        assert raised.value.message.startswith(f"The clone of {gettsim_adapter.REPOSITORY_URL} does not hold the "
+                                               "content of 1 files of the commits")
+
+
 # --- release identities ----------------------------------------------------------------------
 
 
 def test_the_declarations_of_the_adapter():
     adapter = gettsim_adapter.GettsimAdapter
-    assert adapter.realisations == frozenset({"revision"})
+    assert adapter.realisations == frozenset({"revision", "revision_element"})
+    assert callable(adapter.revision_files)
     assert adapter.determines == frozenset({"code_state", "parameter_set", "input_data"})
     assert adapter.holdable == {"input_data": frozenset({"data"})}
     assert list(adapter.stages) == STAGES
@@ -728,12 +1047,13 @@ def imported_modules(path: Path) -> set[str]:
 
 
 def test_the_modules_import_what_they_say():
-    """The adapter imports the protocol module of DeltaRecon, the stage lists and the standard
-    library; the stage lists, the fetch script and the build script the standard library alone;
-    the worker the standard library, pandas, PyYAML and the core. None imports the agent."""
+    """The adapter imports the protocol and the elements module of DeltaRecon, the stage lists and
+    the standard library; the stage lists, the fetch script and the build script the standard
+    library alone; the worker the standard library, pandas, PyYAML and the core. None imports the
+    agent."""
     standard = set(sys.stdlib_module_names) | {"__future__"}
-    assert imported_modules(CORE / "gettsim_adapter.py") - standard == {"degelmann.deltarecon.protocol",
-                                                                       "gettsim_stages"}
+    assert imported_modules(CORE / "gettsim_adapter.py") - standard == {
+        "degelmann.deltarecon.elements", "degelmann.deltarecon.protocol", "gettsim_stages"}
     for name in ("gettsim_stages.py", "fetch.py", "build_environment.py"):
         assert imported_modules(CORE / name) <= standard, name
     assert imported_modules(CORE / "gettsim_worker.py") - standard == {"pandas", "yaml", "gettsim"}

@@ -5,9 +5,11 @@ Select it with
     --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
 
 It answers the protocol of DeltaRecon (``degelmann.deltarecon.protocol``) for the core
-``ttsim-dev/gettsim``. It uses the standard library, the protocol module, the ``git`` command,
-and the two modules beside it: ``gettsim_stages`` (what is computed from each table) and
-``gettsim_worker`` (the script that computes). ``DOMAIN.md`` says what the results mean. The core
+``ttsim-dev/gettsim``. It uses the standard library, the protocol module and the elements
+module of DeltaRecon (``degelmann.deltarecon.elements``, which splits a revision and gives the
+content of a subset of it), the ``git`` command, and the two modules beside it:
+``gettsim_stages`` (what is computed from each table) and ``gettsim_worker`` (the script that
+computes). ``DOMAIN.md`` says what the results mean. The core
 itself is never imported here: it runs in a worker process in the pinned environment of the
 stretch. Nothing of DeltaRecon is changed.
 
@@ -54,22 +56,31 @@ file it lacks.
 Renamed names
 -------------
 The stage lists hold the names of the first state. ``gettsim_stages`` lists the revisions that
-rename a column or a table. For a commit that has such a revision among its ancestors, or is
-it, the new name is used: for the state commit in everything passed to the core (inputs,
-derived and overriding columns, replaced functions, targets), for the input-data commit in
-the file name and the header of the table. The export always carries the names of the first
-state.
+rename a column or a table. In a whole state, a commit that has such a revision among its
+ancestors, or is it, uses the new name: the state commit in everything passed to the core
+(inputs, derived and overriding columns, replaced functions, targets), the input-data commit in
+the file name and the header of the table.
+
+In a subset state (see "Changes") the names follow its content. Of the names a column or the
+table file has had, the one that stands there applies if it is exactly one; otherwise the name
+of the release of the request, by the rule above. A column passed to the core stands as a whole
+word in the files of the class ``code``; a column read from the table stands in the header of
+that table; the table file is among the files present. Code and table are judged each for
+itself, so they may use different names, and the adapter bridges no half of a rename: code that
+holds both names is passed the name of the release, and what the core then raises fails the
+model points. The export always carries the names of the first state.
 
 Running a state
 ---------------
 ``open`` restores the folder ``gettsim/`` of the state commit to ``<scratch>/state`` and the
-table of the input-data commit to ``<scratch>/input``, byte for byte from the object store,
-writes ``<scratch>/job.json``, and starts ``gettsim_worker.py`` with the interpreter of the
-pinned environment. The worker computes every row of the table, group by group (see
-``gettsim_worker``), and writes ``<scratch>/result.json``. The session serves model points,
-values and parameters from that result, so a subset run returns the values of a full run.
-The worker runs with ``PYTHONHASHSEED=0``, one numeric thread, and no variable of the caller's
-environment but ``PATH``.
+table of the input-data commit to ``<scratch>/input``, byte for byte from the object store, lays
+the contents of enabled elements over both (see "Changes"), writes ``<scratch>/job.json``, and
+starts ``gettsim_worker.py`` with the interpreter of the pinned environment. The worker
+computes every row of the table, group by group (see ``gettsim_worker``), and writes
+``<scratch>/result.json``. The session serves model points, values and parameters from that
+result, so a run of a subset of the model points returns the values of a full run. The worker
+runs with ``PYTHONHASHSEED=0``, one numeric thread, and no variable of the caller's environment
+but ``PATH``.
 
 The pinned environment is ``environments/gettsim-development`` of this repository, built by
 ``build_environment.py``, or the folder the variable ``GETTSIM_ADAPTER_ENVIRONMENT`` names; a
@@ -86,13 +97,34 @@ target-only run with ``target_not_supported``.
 
 Changes
 -------
-The adapter realises changes of the type ``revision`` of the source ``git``: it restores the
-state after the last enabled revision. With ``changes.hold`` naming ``input_data``, the one
-kind it can hold, the table stays that of the input-data commit of the request; otherwise it
-is that of the last enabled revision. A revision of another source is rejected with
-``unsupported_realisation``, an enabled revision that is no commit of the clone with
-``invalid_manifest``, both before anything is restored. A revision state that lacks the
-package or the table cannot be restored and ends the run with the outcome ``error``.
+The adapter realises changes of two types of the source ``git``.
+
+A change of the type ``revision`` names a commit: the adapter restores the state after the last
+enabled revision. With ``changes.hold`` naming ``input_data``, the one kind it can hold, the
+table stays that of the input-data commit of the request; otherwise it is that of the last
+enabled revision. A revision of another source is rejected with ``unsupported_realisation``, an
+enabled revision that is no commit of the clone with ``invalid_manifest``, both before anything
+is restored. A revision state that lacks the package or the table cannot be restored and ends
+the run with the outcome ``error``.
+
+A change of the type ``revision_element`` names a part of one commit; DeltaRecon's command
+``elements`` splits a commit into them, from what ``revision_files`` gives: the files of the
+classes ``code`` and ``parameter`` the commit changes against its first parent, and the table of
+the stage under each of its file names. A path without a class, a table of another stage, and a
+path whose content stays the same, as when only its mode changes, are left out. The enabled
+elements give a subset state: the release of the request with the contents
+``degelmann.deltarecon.elements.subset_contents`` computes laid over its files, a table of the
+stage over the table of the input-data commit, every other file over the package of the state
+commit. The adapter writes no diff code of its own. A file an element touches must be, in that
+release, the file before the commit; for the table that is the table the worker reads, never
+the copy in the package of the state commit. A set that mixes elements with revisions, elements
+of two commits, and a faulty element are rejected with ``invalid_manifest``, an element of
+another source with ``unsupported_realisation``, all before anything is restored. A subset state
+whose elements delete the table file and leave no other file name of it ends the run with the
+outcome ``error``. ``revision_files`` reads a commit by any name Git reads, as ``describe``
+does; a commit without a first parent, a name the clone lacks, and a tree with a file that is
+not a regular one or whose content the clone does not hold are rejected with
+``unknown_reference``.
 
 History
 -------
@@ -106,7 +138,8 @@ touched path, without rename detection:
 - every other path has no class.
 
 The classes follow the paths: a value set by law that stands in a Python module counts as
-``code``. A clone whose history is cut off (a shallow clone) is a usage error.
+``code``. A clone whose history is cut off (a shallow clone) is a usage error, for ``history``
+and for ``revision_files``, found before the clone is asked for a commit.
 
 Options
 -------
@@ -114,17 +147,21 @@ None. Any ``--engine-option`` is a usage error, before anything is read.
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import re
 import subprocess
 import tempfile
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from degelmann.deltarecon.protocol import (SCRATCH_PREFIX, DomainReference, History, ModelPointFailure,
-                                           Rejection, Revision, StageDeclaration, UsageError)
+from degelmann.deltarecon.elements import REVISION_ELEMENT, subset_contents
+from degelmann.deltarecon.protocol import (SCRATCH_PREFIX, ChangedFile, DomainReference, History,
+                                           ModelPointFailure, Rejection, Revision, RevisionFiles, StageDeclaration,
+                                           UsageError)
 
 import gettsim_stages as declared
 
@@ -203,6 +240,23 @@ def _named_commit(git_dir: Path, name: str) -> str:
     return revision
 
 
+def _refuse_cut_off(git_dir: Path, repositories: Path) -> None:
+    """A shallow clone lacks parents, so its main line would end early."""
+    if _git(git_dir, "rev-parse", "--is-shallow-repository").stdout.strip() == b"true":
+        raise UsageError(f"the history of the clone of {REPOSITORY_URL} is cut off (a shallow clone); the "
+                         f"history of revisions is read from a complete clone. Move "
+                         f"{Path(repositories).resolve() / CLONE_NAME} away and make the clone with: {FETCH_HINT}")
+
+
+def _touched(git_dir: Path, parent: str, revision: str) -> list[str]:
+    """The paths that differ between the commit ``revision`` and ``parent``, without rename detection."""
+    done = _git(git_dir, "diff-tree", "-r", "--no-renames", "--name-only", "-z", parent, revision)
+    if done.returncode:
+        raise Rejection("unknown_reference", f"The difference of the commit {revision} to its first "
+                        "parent cannot be read.")
+    return [path.decode("utf-8", "replace") for path in done.stdout.split(b"\0") if path]
+
+
 def _tree(git_dir: Path, revision: str, path: str) -> dict[str, tuple[str, str]]:
     """Mode and object id of every file of the commit ``revision`` at or below ``path``."""
     done = _git(git_dir, "ls-tree", "-r", "-z", "--full-tree", revision, "--", path)
@@ -217,9 +271,31 @@ def _tree(git_dir: Path, revision: str, path: str) -> dict[str, tuple[str, str]]
     return files
 
 
+def _require_regular(revision: str, files: dict[str, tuple[str, str]]) -> None:
+    """Every entry of ``files`` is a regular file a run can restore."""
+    for path, (mode, _) in files.items():
+        if mode not in ("100644", "100755") or "\\" in path or any(
+                part in ("", ".", "..", ".git") for part in path.split("/")):
+            raise Rejection("unknown_reference", f"The commit {revision} holds {path}, which is not a regular "
+                            "file; the adapter restores regular files only.")
+
+
+def _require_contents(git_dir: Path, object_ids, commits: str) -> None:
+    """The clone holds the content of every object of ``object_ids``, files of ``commits``."""
+    wanted = sorted(set(object_ids))
+    answer = _git(git_dir, "cat-file", "--batch-check", stdin="".join(f"{i}\n" for i in wanted).encode("ascii"))
+    absent = [line.split()[0] for line in answer.stdout.decode("ascii", "replace").splitlines()
+              if line.endswith(" missing")]
+    if answer.returncode or absent:
+        raise Rejection("unknown_reference", f"The clone of {REPOSITORY_URL} does not hold the content of "
+                        f"{len(absent)} files of the commits {commits}; move it away and make it again with: "
+                        f"{FETCH_HINT}")
+
+
 def _translator(git_dir: Path, revision: str, renames):
     """The names of the first state as the commit ``revision`` has them: a rename applies when its
-    revision is ``revision`` or one of its ancestors."""
+    revision is ``revision`` or one of its ancestors. The rule of a whole state, and the fallback
+    of a subset state."""
     applied = [rename for rename in renames
                if _git(git_dir, "merge-base", "--is-ancestor", rename.revision, revision).returncode == 0]
 
@@ -228,6 +304,34 @@ def _translator(git_dir: Path, revision: str, renames):
             if name == rename.old:
                 name = rename.new
         return name
+    return translate
+
+
+def _names(name: str, renames) -> list[str]:
+    """``name`` and every name the renames give it, in their order: the names it has had."""
+    names = [name]
+    for rename in renames:
+        if rename.old in names and rename.new not in names:
+            names.append(rename.new)
+    return names
+
+
+def _standing(names: list[str], stands, fallback: str) -> str:
+    """The one of ``names`` that stands in the content, else ``fallback``."""
+    found = [name for name in names if stands(name)]
+    return found[0] if len(found) == 1 else fallback
+
+
+def _by_content(stands, fallback):
+    """The names of the first state as a content has them: of the names a column has had, the
+    one that stands in it if it is exactly one, else the name ``fallback`` gives."""
+    cache: dict[str, str] = {}
+
+    def translate(name: str) -> str:
+        if name not in cache:
+            names = _names(name, declared.COLUMN_RENAMES)
+            cache[name] = fallback(name) if len(names) == 1 else _standing(names, stands, fallback(name))
+        return cache[name]
     return translate
 
 
@@ -386,13 +490,14 @@ def _present(release: dict, engine_version: str) -> tuple[str, str]:
 @dataclass(frozen=True)
 class State:
     """What a run restores: the package of the state commit and the table of the input-data commit,
-    by path and object id, and the names both commits use."""
+    by path and object id, and the names both commits use. For a subset state ``_subset`` lays
+    the changed contents over these files and sets the names its content holds."""
 
     package: dict[str, str]
     table_file: str
     table: str
-    at_code: object   # the name of the first state as the state commit has it
-    at_data: object   # the same for the input-data commit
+    at_code: object   # the name of the first state as the code of the state has it
+    at_data: object   # the same for the table of the state
 
 
 def _locate(git_dir: Path, stage: declared.Stage, revision: str, input_revision: str) -> State:
@@ -403,11 +508,7 @@ def _locate(git_dir: Path, stage: declared.Stage, revision: str, input_revision:
     files = _tree(git_dir, revision, PACKAGE)
     if f"{PACKAGE}/__init__.py" not in files:
         raise Rejection("unknown_reference", f"The commit {revision} holds no package {PACKAGE}/.")
-    for path, (mode, _) in files.items():
-        if mode not in ("100644", "100755") or "\\" in path or any(
-                part in ("", ".", "..", ".git") for part in path.split("/")):
-            raise Rejection("unknown_reference", f"The commit {revision} holds {path}, which is not a regular "
-                            "file; the adapter restores regular files only.")
+    _require_regular(revision, files)
     at_data = _translator(git_dir, input_revision, declared.COLUMN_RENAMES)
     table_file = _translator(git_dir, input_revision, declared.TABLE_RENAMES)(stage.file)
     table_path = f"{declared.TABLE_FOLDER}/{table_file}"
@@ -416,14 +517,7 @@ def _locate(git_dir: Path, stage: declared.Stage, revision: str, input_revision:
         raise Rejection("unknown_reference", f"The commit {input_revision} lacks the table {table_path} of the "
                         f"stage {stage.id}.")
     package = {path: object_id for path, (_, object_id) in files.items()}
-    wanted = [*package.values(), found[table_path][1]]
-    answer = _git(git_dir, "cat-file", "--batch-check", stdin="".join(f"{i}\n" for i in wanted).encode("ascii"))
-    absent = [line.split()[0] for line in answer.stdout.decode("ascii", "replace").splitlines()
-              if line.endswith(" missing")]
-    if answer.returncode or absent:
-        raise Rejection("unknown_reference", f"The clone of {REPOSITORY_URL} does not hold the content of "
-                        f"{len(absent)} files of the commits {revision} and {input_revision}; move it away "
-                        f"and make it again with: {FETCH_HINT}")
+    _require_contents(git_dir, [*package.values(), found[table_path][1]], f"{revision} and {input_revision}")
     return State(package, table_file, found[table_path][1],
                  _translator(git_dir, revision, declared.COLUMN_RENAMES), at_data)
 
@@ -453,17 +547,62 @@ def _job(stage: declared.Stage, state: State, environment: Environment, scratch:
     }
 
 
+def _table_paths(stage: declared.Stage) -> list[str]:
+    """The paths of the table of ``stage`` under each file name it has had."""
+    return [f"{declared.TABLE_FOLDER}/{name}" for name in _names(stage.file, declared.TABLE_RENAMES)]
+
+
+def _subset(stage: declared.Stage, state: State, package: dict[str, bytes], table: bytes,
+            changed: dict[str, bytes | None]) -> tuple[State, dict[str, bytes], bytes]:
+    """The subset state: the contents ``changed`` laid over the package and the table of ``state``,
+    with the names its content holds. A path of the stage's table lies over the table the worker
+    reads, every other path over the package. Of the names a column or the table file has had, the
+    one that stands in the content applies when it is exactly one, else the name of ``state``: the
+    table file among the files present, a column in the header of that table and, as a whole word,
+    in the files of the class ``code``. Raises ``RuntimeError`` when no table file is present."""
+    tables = _table_paths(stage)
+    inputs, package = {f"{declared.TABLE_FOLDER}/{state.table_file}": table}, dict(package)
+    for path, content in changed.items():
+        files = inputs if path in tables else package
+        if content is None:
+            files.pop(path, None)
+        else:
+            files[path] = content
+    table_file = _standing(_names(stage.file, declared.TABLE_RENAMES),
+                           lambda name: f"{declared.TABLE_FOLDER}/{name}" in inputs, state.table_file)
+    table_path = f"{declared.TABLE_FOLDER}/{table_file}"
+    if table_path not in inputs:
+        present = sorted(path for path in tables if path in inputs)
+        raise RuntimeError(f"the enabled elements leave no table of the stage {stage.id}: {table_path} is deleted, "
+                           + (f"and the files {', '.join(present)} leave its file name open" if present else
+                              "and no other file name of the table is present"))
+    header = next(csv.reader(io.StringIO(inputs[table_path].decode("utf-8-sig", "replace"), newline="")), [])
+    code = "\n".join(content.decode("utf-8", "replace") for path, content in sorted(package.items())
+                     if path_class(path) == "code")
+
+    def in_code(name: str) -> bool:
+        return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", code) is not None
+
+    named = replace(state, table_file=table_file, at_code=_by_content(in_code, state.at_code),
+                    at_data=_by_content(header.__contains__, state.at_data))
+    return named, package, inputs[table_path]
+
+
 def _compute(git_dir: Path, stage: declared.Stage, state: State, environment: Environment,
-             scratch: Path) -> dict:
-    """Restore the state into ``scratch``, run the worker there, and return its result."""
+             scratch: Path, changed: dict[str, bytes | None] | None = None) -> dict:
+    """Restore the state into ``scratch``, with the contents ``changed`` laid over it (see
+    ``_subset``), run the worker there, and return its result."""
     paths = sorted(state.package)
     contents = _blobs(git_dir, [state.package[path] for path in paths] + [state.table])
-    for path, content in zip(paths, contents):
+    package, table = dict(zip(paths, contents)), contents[-1]
+    if changed:
+        state, package, table = _subset(stage, state, package, table, changed)
+    for path, content in sorted(package.items()):
         file = (scratch / "state").joinpath(*path.split("/"))
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(content)
     (scratch / "input").mkdir()
-    (scratch / "input" / state.table_file).write_bytes(contents[-1])
+    (scratch / "input" / state.table_file).write_bytes(table)
     job = _job(stage, state, environment, scratch)
     (scratch / "job.json").write_text(json.dumps(job, ensure_ascii=False), "utf-8")
     # Nothing of the caller's environment reaches the core but the search path of programs.
@@ -513,7 +652,8 @@ class GettsimSession:
         return [(entry["period"], list(entry["values"]))]
 
     def parameters(self) -> list[dict]:
-        """Every leaf of the YAML parameter files of the state commit, as a scalar."""
+        """Every leaf of the YAML parameter files of the restored state, as a scalar: those of the
+        state commit, with the contents of enabled elements laid over them in a subset state."""
         return self._parameters
 
 
@@ -523,7 +663,7 @@ class GettsimAdapter:
 
     stages = {stage.id: StageDeclaration(DomainReference(f"deltarecon-agent/{stage.id}", "1"), stage.targets)
               for stage in declared.STAGES.values()}
-    realisations = frozenset({"revision"})
+    realisations = frozenset({"revision", REVISION_ELEMENT})
     determines = frozenset(KINDS)
     holdable = {"input_data": frozenset({"data"})}  # the table of the stage, the class ``data``
 
@@ -562,10 +702,7 @@ class GettsimAdapter:
     def history(self, older, newer, repositories) -> History:
         old, new = _state_revision(older), _state_revision(newer)
         git_dir = _clone(repositories)
-        if _git(git_dir, "rev-parse", "--is-shallow-repository").stdout.strip() == b"true":
-            raise UsageError(f"the history of the clone of {REPOSITORY_URL} is cut off (a shallow clone); the "
-                             f"history between two revisions is read from a complete clone. Move "
-                             f"{Path(repositories).resolve() / CLONE_NAME} away and make the clone with: {FETCH_HINT}")
+        _refuse_cut_off(git_dir, repositories)
         for revision in (old, new):
             _require_commit(git_dir, revision)
         listed = _git(git_dir, "rev-list", "--first-parent", new)
@@ -581,14 +718,48 @@ class GettsimAdapter:
         for parent, revision, commit in zip([old] + between, between, _blobs(git_dir, between)):
             # The message is everything after the first empty line of the commit object.
             _, separator, message = commit.partition(b"\n\n")
-            touched = _git(git_dir, "diff-tree", "-r", "--no-renames", "--name-only", "-z", parent, revision)
-            if touched.returncode:
-                raise Rejection("unknown_reference", f"The difference of the commit {revision} to its first "
-                                "parent cannot be read.")
-            classes = {path_class(path.decode("utf-8", "replace")) for path in touched.stdout.split(b"\0") if path}
+            classes = {path_class(path) for path in _touched(git_dir, parent, revision)}
             revisions.append(Revision(revision, message.decode("utf-8", "replace") if separator else "",
                                       frozenset(classes - {None})))
         return History(SOURCE, old, new, tuple(revisions))
+
+    def revision_files(self, stage, revision, repositories) -> RevisionFiles:
+        """The files the commit ``revision`` names changes against its first parent, for ``stage``.
+
+        ``revision`` is read as ``describe`` reads it. The files are those of the classes
+        ``code`` and ``parameter``, and the table of the stage under each of its file names. A path
+        without a class, a table of another stage, and a path whose content is the same in both
+        commits are left out. Both trees are checked as a run restores them."""
+        git_dir = _clone(repositories)
+        _refuse_cut_off(git_dir, repositories)
+        commit = _named_commit(git_dir, revision)
+        listed = _git(git_dir, "rev-list", "--first-parent", "--max-count=2", commit)
+        line = listed.stdout.decode("ascii", "replace").split()
+        if listed.returncode or not line:
+            raise Rejection("unknown_reference", f"The history of the commit {commit} cannot be read.")
+        if len(line) == 1:
+            raise Rejection("unknown_reference", f"The commit {commit} is the first one of the history; there is "
+                            "no state before it.")
+        parent = line[1]
+        trees = {name: _tree(git_dir, name, PACKAGE) for name in (parent, commit)}
+        for name, files in trees.items():
+            _require_regular(name, files)
+        _require_contents(git_dir, [object_id for files in trees.values() for _, object_id in files.values()],
+                          f"{parent} and {commit}")
+        before, after = ({path: object_id for path, (_, object_id) in trees[name].items()} for name in (parent, commit))
+        tables = _table_paths(declared.STAGES[stage])
+        touched = sorted(_touched(git_dir, parent, commit))
+        used = [path for path in touched if (path_class(path) in ("code", "parameter") or path in tables)
+                and before.get(path) != after.get(path)]
+
+        def contents(ids: dict[str, str]) -> dict[str, bytes]:
+            paths = [path for path in used if path in ids]
+            return dict(zip(paths, _blobs(git_dir, [ids[path] for path in paths])))
+
+        old, new = contents(before), contents(after)
+        return RevisionFiles(SOURCE, parent, commit,
+                             tuple(ChangedFile(path, path_class(path), old.get(path), new.get(path)) for path in used),
+                             tuple(path for path in touched if path not in used))
 
     # --- a release state -------------------------------------------------------------------
 
@@ -603,20 +774,34 @@ class GettsimAdapter:
         environment = _environment()
         revision, input_revision = _present(release, environment.engine_version)
         git_dir = _clone(repositories)
-        state = _locate(git_dir, declared.STAGES[stage], revision, input_revision)
-        if enabled:  # the state after the last enabled revision; the state of the request is the base
-            for change in enabled:
+        declaration = declared.STAGES[stage]
+        state = _locate(git_dir, declaration, revision, input_revision)
+        tables, table_path = _table_paths(declaration), f"{declared.TABLE_FOLDER}/{state.table_file}"
+
+        def base_content(path: str) -> bytes | None:
+            """A file of the release as the run computes from it: the table of the stage is the one of
+            the input-data commit the worker reads, never the copy in the package of the state commit."""
+            if path in tables:
+                return _blobs(git_dir, [state.table])[0] if path == table_path else None
+            return _blobs(git_dir, [state.package[path]])[0] if path in state.package else None
+
+        # The content of each file the enabled elements of one revision touch; empty without an
+        # element. A set that mixes elements with revisions is refused here, before the revisions.
+        changed = subset_contents(enabled, SOURCE, lambda name: self.revision_files(stage, name, repositories),
+                                  base_content)
+        revisions = [change for change in enabled if change["realisation"]["type"] == "revision"]
+        if revisions:  # the state after the last enabled revision; the state of the request is the base
+            for change in revisions:
                 if not _is_commit(git_dir, change["realisation"]["revision"]):
                     raise Rejection("invalid_manifest", f"The change {change['id']} names the revision "
                                     f"{change['realisation']['revision']!r}, which is no commit of the clone.",
                                     change_ids=[change["id"]])
-            last = enabled[-1]["realisation"]["revision"]
+            last = revisions[-1]["realisation"]["revision"]
             try:
-                state = _locate(git_dir, declared.STAGES[stage], last,
-                                input_revision if "input_data" in hold else last)
+                state = _locate(git_dir, declaration, last, input_revision if "input_data" in hold else last)
             except Rejection as rejection:  # the request is accepted; the state cannot be restored
                 raise RuntimeError(rejection.message) from None
         with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
             folder = Path(scratch)
-            yield GettsimSession(declared.STAGES[stage],
-                                 _compute(git_dir, declared.STAGES[stage], state, environment, folder), folder)
+            yield GettsimSession(declaration, _compute(git_dir, declaration, state, environment, folder, changed),
+                                 folder)

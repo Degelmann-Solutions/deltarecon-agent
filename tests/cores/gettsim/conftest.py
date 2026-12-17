@@ -10,7 +10,7 @@ with the interpreter of the tests, through a descriptor the fixture writes and
 The stand-in computes, per row and target,
 
     rate * FACTOR * (own + household) + extra + overriding / 2
-        + 100 * month + day + 1000 * position + 10000 * calls
+        + 100 * month + day + 1000 * position + 10000 * calls + OFFSET + supplements
 
 - ``own``: the sum of every column of the row it is given, ``household``: the sum of ``own``
   over the rows of the household in the call;
@@ -18,13 +18,17 @@ The stand-in computes, per row and target,
 - ``overriding``: the sum of the row over the overriding columns it is given;
 - ``month`` and ``day``: of the policy date; ``position``: of the target in its list of
   targets; ``calls``: the number of targets of the call;
-- ``rate`` from the YAML file, ``FACTOR`` from a module.
+- ``rate`` from the YAML file, ``FACTOR`` and ``OFFSET`` from a module, in two places far
+  enough apart that a change of each is a hunk of its own;
+- ``supplements``: the sum of ``AMOUNT`` over the modules ``extra_*.py`` of the package.
 
 It refuses a column or a target it does not know, an overriding column that is not in the
 data, and a repeated ``p_id``. So a value shows which columns, functions, date and targets
 the adapter passed, and :meth:`Standin.expected` computes the same value in plain Python from
-the generated table. The preparation it expects per stage is written out in ``PREPARATION``
-and ``OVERRIDING``, not read from the stage lists. The tax unit 11 stands in both years of a
+the generated table. The module ``names`` lists the columns at its top and the targets at its
+end, so that a rename of a column that is also a target is two hunks. The preparation it
+expects per stage is written out in ``PREPARATION`` and ``OVERRIDING``, not read from the stage
+lists. The tax unit 11 stands in both years of a
 table, so a sum over the tax unit shows whether it was formed within the group of a year.
 
 The main line, oldest first: ``r0`` the first state; ``r1`` raises the rate (parameter);
@@ -34,7 +38,13 @@ basis; ``r6`` renames the housing benefit table; ``r7`` writes documentation and
 class); ``r8`` merges the branch ``side``, whose one commit adds a comment to the parameters.
 Beside it: ``broken_year``, whose core raises for 2011; ``broken_policy``, whose policy
 environment cannot be set up for 2011 and says so in a message of several lines; and
-``broken_value``, whose core returns a value that is not a number for person 3.
+``broken_value``, whose core returns a value that is not a number for person 3. Two more
+branches from ``r0`` hold revisions to split: on the branch ``parts``, ``ready`` adds the
+supplement ``extra_old.py``, and ``parts`` raises the rate (parameter), doubles the factor and
+sets the offset (two hunks of code), adds the supplement ``extra_new.py`` and deletes the old one
+(two modules), changes and extends the child benefit table (data), makes ``standin.py``
+executable (its mode alone) and writes documentation and a test (no class); each element moves a
+value of its own. ``moved`` renames the housing benefit table and raises a rent in it.
 """
 from __future__ import annotations
 
@@ -45,7 +55,7 @@ import platform
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -71,6 +81,9 @@ TARGET_ORDER = sorted(gettsim_stages.UNITS)
 RENT = ("kaltmiete_m_hh", "bruttokaltmiete_m_hh")
 BASIS = ("kindergeld_m_tu_basis", "kindergeld_m_basis_tu")
 HOUSING_TABLE = ("test_dfs_wg.csv", "test_dfs_wohngeld.csv")
+# What the revision ``parts`` sets, each in a decimal place of its own: the offset, and the AMOUNT
+# of the supplement it adds and of the one it deletes.
+OFFSET, NEW_AMOUNT, OLD_AMOUNT = 1_000_000, 300_000_000, 20_000_000
 
 # What the test module of a stage does before the call, beyond passing the input columns:
 # derived columns (name, summed column, factor) over the tax unit, the column whose sum over
@@ -110,6 +123,8 @@ OVERRIDING = {
 INIT = """\
 from gettsim.standin import compute_taxes_and_transfers, set_up_policy_environment
 """
+# Lines between two constants of a module, more than two hunks share as context.
+FILLER = "".join(f"# Line {number} between two constants.\n" for number in range(1, 9))
 
 STANDIN = """\
 import datetime
@@ -119,12 +134,22 @@ import os
 import pandas as pd
 import yaml
 
-from gettsim.formula import FACTOR
+import importlib
+
+from gettsim.formula import FACTOR, OFFSET
 from gettsim.names import COLUMNS, TARGETS
 
 
 def no_tax(eink_st_m, tu_id):
     return eink_st_m.groupby(tu_id).sum() * 0
+
+
+def supplements():  # the sum of AMOUNT over the modules extra_*.py of the package
+    total = 0
+    for name in sorted(os.listdir(os.path.dirname(__file__))):
+        if name.startswith("extra_") and name.endswith(".py"):
+            total += importlib.import_module("gettsim." + name[:-3]).AMOUNT
+    return total
 
 
 def set_up_policy_environment(date) -> tuple:
@@ -171,10 +196,11 @@ def compute_taxes_and_transfers(data, params, functions, targets=None,
             per_group = functions[name](**{argument: data[argument] for argument in arguments})
             extra = extra + data["tu_id" if name.endswith("_tu") else "hh_id"].map(per_group)
     rate = settings["rate"][datetime.date(2000, 1, 1)]["scalar"]
+    added = OFFSET + supplements()
     result = pd.DataFrame(index=data.index)
     for name in names:
         value = (rate * FACTOR * (own + household) + extra + data[overriding].sum(axis=1) / 2
-                 + 100 * date.month + date.day + 1000 * TARGETS.index(name) + 10000 * len(names))
+                 + 100 * date.month + date.day + 1000 * TARGETS.index(name) + 10000 * len(names) + added)
         if settings.get("nan_person") is not None:
             value = value.where(data["p_id"] != settings["nan_person"], float("nan"))
         result[name] = value
@@ -193,6 +219,10 @@ class Spec:
     files: tuple[tuple[str, str], ...] = ()       # table file names
     settings: tuple[tuple[str, object], ...] = ()  # further members of the parameter file
     documented: bool = False
+    offset: int = 0                               # OFFSET of the module formula
+    extras: tuple[tuple[str, int], ...] = ()      # the modules extra_<name>.py and their AMOUNT
+    housing: int = 0                              # 1: a rent of the housing benefit table is raised
+    executable: bool = False                      # the module standin.py is executable
 
     def name(self, name: str) -> str:
         for old, new in self.renames:
@@ -217,6 +247,10 @@ SPECS = {
     "broken_year": Spec(settings=(("fail_year", 2011),)),
     "broken_policy": Spec(settings=(("fail_policy_year", 2011),)),
     "broken_value": Spec(settings=(("nan_person", 3),)),
+    "ready": Spec(extras=(("old", OLD_AMOUNT),)),
+    "parts": Spec(rate=3, factor=2, offset=OFFSET, variant=1, extras=(("new", NEW_AMOUNT),), documented=True,
+                  executable=True),
+    "moved": Spec(files=(HOUSING_TABLE,), housing=1),
 }
 MAIN_LINE = ("r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8")
 MESSAGES = {
@@ -225,12 +259,15 @@ MESSAGES = {
     "r4": "Rename the rent column", "r5": "Rename the child benefit basis",
     "r6": "Rename the housing benefit table", "r7": "Write documentation", "side": "Note the source of the rate",
     "r8": "Merge the note", "broken_year": "Break 2011", "broken_policy": "Break the policy environment of 2011",
-    "broken_value": "Break person 3",
+    "broken_value": "Break person 3", "ready": "Add the old supplement",
+    "parts": "Raise the rate and the factor, set the offset, replace the supplement, extend the child benefit table",
+    "moved": "Rename the housing benefit table and raise a rent",
 }
 
 
-def table_rows(stage: gettsim_stages.Stage, variant: int = 0) -> list[dict]:
-    """The rows of the generated table of ``stage``, by names of the first state."""
+def table_rows(stage: gettsim_stages.Stage, spec: Spec) -> list[dict]:
+    """The rows of the generated table of ``stage`` at the state ``spec``, by names of the first state."""
+    variant = spec.variant
     layout = list(ROWS) + ([EXTENSION] if variant and stage.table == "kindergeld" else [])
     rows = []
     for index, (person, household, unit, year, month) in enumerate(layout):
@@ -241,6 +278,8 @@ def table_rows(stage: gettsim_stages.Stage, variant: int = 0) -> list[dict]:
             row.setdefault(name, 1 + (3 * index + 5 * position) % 7)
         if variant and stage.table == "kindergeld" and index == 0:
             row["alter"] += 10
+        if spec.housing and stage.table == "wg" and index == 0:
+            row["kaltmiete_m_hh"] += 10
         rows.append(row)
     return rows
 
@@ -252,7 +291,7 @@ def table_text(stage: gettsim_stages.Stage, spec: Spec) -> str:
     expected = [name for name in stage.targets if name not in inputs]
     header = [spec.name(name) for name in inputs + expected] + ["", "", spec.name(inputs[0])]
     lines = [",".join(header)]
-    for row in table_rows(stage, spec.variant):
+    for row in table_rows(stage, spec):
         lines.append(",".join([str(row[name]) for name in inputs] + ["999"] * len(expected) + ["", "", "999"]))
     return "\n".join(lines) + "\n"
 
@@ -282,10 +321,14 @@ def write_state(folder: Path, spec: Spec) -> None:
         (package / "tests" / "test_data" / file).write_text(table_text(stage, spec), "utf-8")
     (package / "__init__.py").write_text(INIT, "utf-8")
     (package / "standin.py").write_text(STANDIN, "utf-8")
-    (package / "formula.py").write_text(f"FACTOR = {spec.factor}\n", "utf-8")
+    (package / "formula.py").write_text(f"FACTOR = {spec.factor}\n{FILLER}OFFSET = {spec.offset}\n", "utf-8")
     (package / "names.py").write_text(
-        f"COLUMNS = {sorted(spec.name(name) for name in columns)!r}\n"
+        f"COLUMNS = {sorted(spec.name(name) for name in columns)!r}\n{FILLER}"
         f"TARGETS = {[spec.name(name) for name in TARGET_ORDER]!r}\n", "utf-8")
+    for name, amount in spec.extras:
+        (package / f"extra_{name}.py").write_text(f"AMOUNT = {amount}\n", "utf-8")
+    if spec.executable:
+        (package / "standin.py").chmod(0o755)
     (package / "parameters" / "__init__.py").write_text("", "utf-8")
     (package / "parameters" / "standin.yaml").write_text(parameter_text(spec), "utf-8")
     (package / "tests" / "__init__.py").write_text("", "utf-8")
@@ -338,17 +381,22 @@ class Standin:
             {"kind": "input_data", "value": self.reference(data or code)},
             {"kind": "engine_version", "value": self.engine_version}]}
 
+    def spec(self, name: str, **members) -> Spec:
+        """The state ``name`` with ``members`` set otherwise: a state a subset of a revision gives."""
+        return replace(SPECS[name], **members)
+
     def table(self, stage_id: str, name: str) -> str:
         """The table of the stage at the state ``name``, as its CSV text."""
         return table_text(gettsim_stages.STAGES[stage_id], SPECS[name])
 
-    def expected(self, stage_id: str, code: str, data: str | None = None) -> dict[str, list[float]]:
-        """The values of every model point of the stage: the state ``code`` on the table of ``data``."""
-        stage, spec = gettsim_stages.STAGES[stage_id], SPECS[code]
+    def expected(self, stage_id: str, code: str | Spec, data: str | Spec | None = None) -> dict[str, list[float]]:
+        """The values of every model point of the stage: the state ``code`` on the table of ``data``,
+        each a named state or a ``Spec``."""
+        stage, spec = gettsim_stages.STAGES[stage_id], SPECS.get(code, code)
         preparation = PREPARATION.get(stage.table, {})
         month_column = preparation.get("month")
         groups: dict[tuple, list[dict]] = {}
-        for row in table_rows(stage, SPECS[data or code].variant):
+        for row in table_rows(stage, SPECS.get(data or code, data or code)):
             groups.setdefault((row["jahr"], row[month_column] if month_column else None), []).append(row)
         values = {}
         for (year, month), rows in groups.items():
@@ -364,9 +412,10 @@ class Standin:
                 extra = (sum(other[preparation["replaced"]] for other in rows if other["tu_id"] == row["tu_id"])
                          if "replaced" in preparation else 0)
                 overriding = sum(frames[index][name] for name in OVERRIDING.get(stage.table, ()))
+                added = spec.offset + sum(amount for _, amount in spec.extras)
                 values[f"{stage.table}/{row['p_id']}/{year}"] = [
                     float(spec.rate * spec.factor * (own[index] + household) + extra + overriding / 2
-                          + 100 * policy_month + day + 1000 * TARGET_ORDER.index(target) + 10000 * calls)
+                          + 100 * policy_month + day + 1000 * TARGET_ORDER.index(target) + 10000 * calls + added)
                     for target in stage.targets]
         return values
 
@@ -395,6 +444,10 @@ def build(root: Path) -> Standin:
     for name in ("broken_year", "broken_policy", "broken_value"):
         git(clone, "checkout", "--quiet", "-b", name, revisions["r0"])
         commit(name)
+    for branch, names in (("parts", ("ready", "parts")), ("moved", ("moved",))):
+        git(clone, "checkout", "--quiet", "-b", branch, revisions["r0"])
+        for name in names:
+            commit(name)
     git(clone, "checkout", "--quiet", "main")
 
     import pandas
