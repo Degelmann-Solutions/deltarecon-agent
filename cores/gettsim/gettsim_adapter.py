@@ -72,7 +72,8 @@ The worker runs with ``PYTHONHASHSEED=0``, one numeric thread, and no variable o
 environment but ``PATH``.
 
 The pinned environment is ``environments/gettsim-development`` of this repository, built by
-``build_environment.py``, or the folder the variable ``GETTSIM_ADAPTER_ENVIRONMENT`` names.
+``build_environment.py``, or the folder the variable ``GETTSIM_ADAPTER_ENVIRONMENT`` names; a
+relative path counts from the folder DeltaRecon is called in.
 Its descriptor ``environment.json`` names the interpreter, the versions and the hash of the
 lock. A missing environment, or a descriptor that lacks one of them, is a usage error. The worker reports the versions it imports; when they are not
 those the release identity names, the run ends with the outcome ``error`` and names both.
@@ -287,7 +288,9 @@ def _versions(python, modules) -> str:
 
 def _environment() -> Environment:
     """The pinned environment: the folder the variable names, else the one of this repository."""
-    folder = Path(os.environ.get(ENVIRONMENT_VARIABLE) or DEFAULT_ENVIRONMENT)
+    # Resolved, because the worker runs in another folder. The interpreter is not: behind the
+    # symbolic link of a virtual environment lies a Python without its packages.
+    folder = Path(os.environ.get(ENVIRONMENT_VARIABLE) or DEFAULT_ENVIRONMENT).resolve()
     path = folder / DESCRIPTOR
     try:
         document = json.loads(path.read_text("utf-8"))

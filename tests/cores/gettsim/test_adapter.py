@@ -13,6 +13,7 @@ The behaviours of the adapter, each with the tests that hold it:
 - a cut-off history: ``test_a_shallow_clone_has_no_history``
 - an option of the adapter: ``test_an_engine_option_is_a_usage_error``
 - another environment: ``test_another_environment_ends_the_run_with_an_error``
+- an environment named by a relative path: ``test_a_relative_environment_folder_runs``
 - a failing group or value: ``test_a_group_that_raises_fails_its_model_points``,
   ``test_a_policy_environment_that_raises_fails_its_model_points``,
   ``test_a_value_that_is_not_finite_fails_its_model_point``,
@@ -512,6 +513,24 @@ def test_an_environment_of_another_lock_is_another_identity(standin, tmp_path, m
         (other / gettsim_adapter.DESCRIPTOR).write_text(json.dumps(broken), "utf-8")
         with pytest.raises(UsageError, match="no readable descriptor"):
             adapter.describe(CHILD_BENEFIT, "N", standin.revisions["r0"], {}, standin.repositories)
+
+
+def test_a_relative_environment_folder_runs(standin, deltarecon, tmp_path, monkeypatch):
+    """The variable may name the folder relative to the folder of the call, although the worker
+    runs in another one. The interpreter stays the one the descriptor names: behind a symbolic
+    link of a virtual environment lies a Python without its packages."""
+    descriptor = stored(standin.environment / gettsim_adapter.DESCRIPTOR)
+    other = tmp_path / "environment"
+    other.mkdir()
+    (other / "python").symlink_to(sys.prefix, target_is_directory=True)
+    descriptor["interpreter"] = str(Path("python") / Path(sys.executable).relative_to(sys.prefix))
+    (other / gettsim_adapter.DESCRIPTOR).write_text(json.dumps(descriptor), "utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(gettsim_adapter.ENVIRONMENT_VARIABLE, "environment")
+    recorded(deltarecon, tmp_path / "run", CHILD_BENEFIT, standin.revisions["r0"])
+    response = stored(tmp_path / "run" / "response.json")
+    assert response["outcome"] == "succeeded", response["diagnostics"]
+    assert export(tmp_path / "run" / "results.csv")[1] == standin.expected(CHILD_BENEFIT, "r0")
 
 
 def test_a_missing_environment_is_a_usage_error(standin, deltarecon, tmp_path, monkeypatch, capsys):
