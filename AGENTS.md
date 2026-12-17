@@ -1,5 +1,5 @@
 <!-- bmad:context -->
-<!-- Verified 2026-12-15 against 85d9493. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
+<!-- Verified 2026-12-16 against 06c9ebd. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
 
 ## deltarecon-agent
 
@@ -9,7 +9,7 @@ An agent that explains release deviations: given two results of a Life valuation
 
 - Write everything in the repository in English: code, comments, docs, commit messages. The conversation may be German; it never changes the language of artifacts.
 - This repository is public. Never name insurers, vendors, clients, or anything from client work; never commit BMad files, planning output, or `.input/` material. Summarize planning decisions in English; never copy them verbatim.
-- Never commit files or diff hunks of an analysed repository, whatever its licence. Reference them by repository URL and commit hash, and fetch them by script into `/repositories/`.
+- Never commit files or diff hunks of an analysed repository, whatever its licence. Reference them by repository URL and commit hash, and clone them only into `repositories/`, which Git ignores: with the fetch script of the adapter, or with the command in the README until a core has an adapter.
 - Never push to `main`; every change goes through a pull request.
 - Steps that act outside the working tree (pushing, opening PRs, creating repositories, changing visibility, publishing) run only in the main session and only after the maintainer says go. A delegated agent never runs them.
 - Model runs (episodes, measurement runs) are free to start while they are billed through the subscription. Ask before any run billed per token through an API key.
@@ -21,7 +21,7 @@ An agent that explains release deviations: given two results of a Life valuation
 - `uv run pytest` runs the default suite. It reads no file of a core and uses no network.
 - `uv run pytest -m real_core` runs the tests on the real cores. They need the clone and the pinned environment of a core; the test session creates both with `uv run python cores/gettsim/fetch.py` and `uv run python cores/gettsim/build_environment.py`.
 - Run a core through DeltaRecon with `--engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim` on `uv run deltarecon request`, `run`, `replay`, `regression`, `derive`, `walk` or `search`.
-- Run the full test suite for code changes. A commit that only touches docs or data does not need it.
+- Run the full test suite for code changes. A commit that only touches docs or data does not need it. The exception is `cases/cut_rule.toml`: the suite pins its stretches. After a change there, also run `uv run python cases/cut_rule.py`, which checks the rule against the clones; the suite does not.
 - After any amend, rebase, or squash of a commit that will be pushed, run the full test suite again on the result before the push.
 - Change the text of a pull request with `gh api -X PATCH "repos/{owner}/{repo}/pulls/<number>" -F body=@<file>`, never with `gh pr edit`: here that command fails on a GraphQL error about Projects (classic) and changes nothing.
 
@@ -46,15 +46,16 @@ An agent that explains release deviations: given two results of a Life valuation
 
 ## Cores and cases
 
-The agent is developed and measured on cores that other people wrote. What belongs to that work, where it lies, and whether it is in Git:
+The agent is developed and measured on three cores: GETTSIM and OasisLMF, which other people wrote, and `delib-testbed`, our own test bed built from lifelib. What belongs to that work, where it lies, and whether it is in Git:
 
 | What | Where | In Git |
 |---|---|---|
 | Adapter of a core: the classes for DeltaRecon's protocol, the worker, the stage lists, the domain text, the lock of each pinned environment, the scripts that fetch and build | `cores/<core>/` | yes |
 | Tests of an adapter | `tests/cores/<core>/` | yes |
+| Tests of the cut rule and its check script | `tests/cases/` | yes |
 | Clone of a core | `/repositories/` | no |
 | Pinned environment of a core | `/environments/` | no |
-| Cut rule (the commits that bound each stretch of a core) and the script that derives a case list from a walk result | `cases/` | yes |
+| Cut rule (the commits that bound each stretch of a core), the script that checks it, and the script that derives a case list from a walk result | `cases/` | yes |
 | Case list of a development stretch | `cases/<core>/` | yes |
 | Output of a development stretch: walk folders and runs | `runs/` | no, only the hash of each walk result |
 | Case lists of the held-back sets | outside the working tree | no, only the hash of each list |
@@ -64,6 +65,6 @@ The agent is developed and measured on cores that other people wrote. What belon
 - DeltaRecon stays as it is. If its protocol or one of its commands does not fit a core, write that down as a finding for the DeltaRecon repository instead of bending the adapter around it.
 - The default tests of an adapter run on a small history written for the tests. A test that needs the real clone carries the marker `real_core` and gets the clone through the fetch script.
 - Work on adapters, walks and case lists belongs to step 2: its commits carry `Step: 2`.
-- The cut rule is committed before the first walk of any stretch, so that the public history shows that the boundaries stood before any result. An adjustment is a second commit that states its reason and the numbers seen.
+- The cut rule is committed and pushed before the first walk of any stretch, so that the public history shows that the boundaries stood before the result of any walk. An adjustment changes only a target length; it is a commit of its own that states its reason and the numbers seen, at most one per core and before step 7.
 - The case lists of the held-back sets are written before step 7. The hash of each list is committed under `cases/`.
-- The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it.
+- The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it. The held-back history is closed to it too: it reads no message and no diff of a revision in a measurement or acceptance stretch, neither in a clone nor on GitHub.

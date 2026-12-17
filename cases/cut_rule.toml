@@ -1,0 +1,140 @@
+# The cut rule: which part of the history of each core serves the development of the agent and
+# which part is held back to measure it. The script cut_rule.py beside this file checks the rule
+# against the clones of the cores and derives the sections from it, before any move described below;
+# no section is listed by hand.
+#
+# Terms. Each commit of a core is a state, and a revision leads from a state to the state that
+# follows it. A stretch is the first-parent chain from its last state back to its first state; the
+# first state must lie on that chain, which a Git range first..last does not ensure. A stretch has
+# one state more than it has revisions. The stretches of a core follow one another: the first state
+# of a stretch is the last state of the one before or descends from it, so they share no revision.
+# Where the two are not the same state, the revisions between them belong to no stretch.
+#
+# Sets. Each core has three stretches, oldest first:
+# - development: the agent is developed on it; its walks, runs and transcripts are read freely.
+# - measurement: held back from the work on the agent. The agent is run on it only to be measured
+#   (step 9 of the build process) and to repeat that measurement when the model or the prompt
+#   changes (step 15).
+# - acceptance: held back until the acceptance run, which judges the agent against the threshold
+#   (step 12).
+# All three stretches are walked before step 7, because the case lists come from the walks. A walk
+# runs the core, not the agent, and its results for the held-back stretches stay closed to the work
+# on the agent.
+#
+# Counting. Counted are the revisions of a stretch, whether they change a result or not, so the
+# boundaries depend on no result. The boundaries follow format breaks of the cores and shares of
+# the number of revisions; single states of the cores had been run before this rule was
+# committed, no stretch had been walked. The boundaries of the stretches are not moved afterwards.
+# The number of cases in each set is reported.
+#
+# Sections. A stretch of N revisions at the target length L of its core has
+#
+#     n = max(1, floor(N / L + 1/2))
+#
+# sections. Section k, for k = 1 to n, covers the revisions floor((k - 1) * N / n) + 1 to
+# floor(k * N / n), counted from the first state of the stretch. A section begins at the state
+# that precedes its first revision and ends at the state its last revision leads to, so the last
+# state of a section is the first state of the next. Before any move, every revision lies in exactly
+# one section, and the lengths of the sections of a stretch differ by at most one revision.
+#
+# States that do not run. A state runs for a stage when its run of that stage, on the input data
+# the walk uses, ends with the outcome succeeded in DeltaRecon; one model point that fails is
+# enough for it not to run. Which states run is known only after a walk, so what follows from it
+# is fixed here, for each stage on its own. A boundary whose state does not run moves to the next
+# later state of the stretch that runs, or, where there is none, to the nearest earlier one. It
+# moves for both sections it separates. The stretches themselves stay as they are: revisions cut
+# off at their ends are in no section, and a section left without a revision is dropped. The
+# threshold is tied to the sections after the moves. Every move is reported together with the
+# results of its set. The script knows no walk and prints the sections before any move.
+#
+# Merged sections. For the curve of the advantage of the agent over the length of a section and
+# the density of its changes, adjacent sections are merged. With n sections the sizes are m = 2,
+# 4, 6, 8 and so on in steps of two while m < n, then m = n once, the whole stretch; a stretch of
+# one section is not merged. At size m, group j covers the sections (j - 1) * m + 1 to j * m, for
+# j = 1 to floor(n / m), counted from the oldest; an incomplete last group is dropped at that
+# size. The groups follow the numbers the sections have before any move. A group covers the
+# revisions its sections cover after the moves; a group left without a revision is dropped. Merged
+# sections are reported apart and never count towards the threshold.
+#
+# The key of a core is the name of its clone under repositories/. Every state is a full hash.
+
+reservation = """\
+Only the target length may change, not the boundaries of the stretches. It may differ by core. \
+It changes at most once per core, so at most three times in all, and before step 7 of the build \
+process at the latest, that is, before an agent and a measurement exist: a walk shows which \
+revisions change a result, not how the agent performs. Each change is a commit of its own that \
+states its reason and the numbers seen. Decided by the maintainer, 2026-12-14 to 2026-12-16."""
+
+[cores.gettsim]
+repository = "https://github.com/ttsim-dev/gettsim"
+target_length = 20
+
+# From 426dc9a, whose first parent is the last state, to afb16ed the names and the call of the
+# core change several times; those revisions are in no stretch.
+[cores.gettsim.development]
+first = "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"  # release v0.4.0
+last = "a915aaed9539b6090d61d357af70584210e50d57"   # first parent of 426dc9a
+revisions = 35
+
+# The measurement and acceptance sets divide the 100 revisions from afb16ed to 245ee83 40 to 60.
+[cores.gettsim.measurement]
+first = "afb16ed776e60ed9ce07968a349cb1d4db5e835f"
+last = "d1f7b3ff464a74600892d8d42bb7635e3d32c575"
+revisions = 40
+
+[cores.gettsim.acceptance]
+first = "d1f7b3ff464a74600892d8d42bb7635e3d32c575"
+last = "245ee83f9186e2aecdd787e021e4594e52be8e44"   # first parent of c56937d, which renames the yearly quantities
+revisions = 60
+
+[cores.oasislmf]
+repository = "https://github.com/OasisLMF/OasisLMF"
+target_length = 20
+
+# Release 1.15.0 is the first release with the financial module in Python as the default; before
+# it the default was the one in C++.
+[cores.oasislmf.development]
+first = "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"  # release 1.15.0
+last = "1153de88863b2356a900e1249681a5feb086fc61"   # first parent of 9465019
+revisions = 100
+
+# 9465019 moves the input format to OED 2; the revision to it is in no stretch.
+[cores.oasislmf.measurement]
+first = "94650191371857517f859ebabeb7a8acce3373b7"
+last = "9f8a08bf82a319206224b56bd5064a35d2b16a5a"   # first parent of e11dd2d
+revisions = 135
+
+# e11dd2df2665d191479f62b86b083e3d132337bc moves the input check to another library. It is an
+# ancestor of the last state but not on its first-parent chain: the development line that holds it
+# reached the main line with the merge of release 1.27.0, the first state here. The revisions of
+# that line from e11dd2d up to the merge are in no stretch. Neither are the 42 revisions of the main
+# line between 68e4a0e, where the two lines part, and the merge: 30 of them name a pull request, and
+# all 30 pull requests are already in the measurement stretch, as other commits; the other 12 name
+# none (changelog, version numbers, pins, build script and one revert).
+[cores.oasislmf.acceptance]
+first = "066586bbe817a4fb2ba0b42b64f61ad6a31fea2c"  # merge of release 1.27.0
+last = "5922b7b51a24308008a6178be50f013bc7e16e55"   # last revision of main in 2024
+revisions = 180
+
+# The states lie on the branch vorbau/regeln. The stretches divide the 741 revisions from 3efd34e
+# to d045507 20, 30 and 50 percent. The branch is not merged; the tags cut-rule/development-start,
+# cut-rule/measurement-start, cut-rule/acceptance-start and cut-rule/acceptance-end keep the four
+# boundary states available.
+[cores.delib-testbed]
+repository = "https://github.com/Degelmann-Solutions/delib-testbed"
+target_length = 20
+
+[cores.delib-testbed.development]
+first = "3efd34e37467ee6fcbce5094d8d8e6e6ad91d8f3"  # tip of vorbau/schema
+last = "6c6596c3dfcacf3904ab92d40533413778f33424"
+revisions = 148
+
+[cores.delib-testbed.measurement]
+first = "6c6596c3dfcacf3904ab92d40533413778f33424"
+last = "822aab0bb75db1714f95111ad4d0bd6a1f099317"
+revisions = 222
+
+[cores.delib-testbed.acceptance]
+first = "822aab0bb75db1714f95111ad4d0bd6a1f099317"
+last = "d04550742f1928d1a2318e7a29c4497eed3c6f84"   # tip of vorbau/regeln when this rule was written
+revisions = 371
