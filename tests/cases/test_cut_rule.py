@@ -7,6 +7,11 @@ are ancestors of ``m5`` that are not on its first-parent chain. The branch ``lat
 on top of ``m9``. The rule of the core ``alpha`` has the stretches ``m0`` to ``m2``, ``m3`` to
 ``m6`` and ``m6`` to ``m9`` at target length 2.
 
+The full check runs on full clones of the history. The check of the development stretch alone,
+``--development``, runs on clipped clones, which the tests make with Git as the clip script
+does: one branch ``development`` at the last development state, fetched without tags into an
+empty repository.
+
 Of the committed rule the stretches are pinned, since they never change, and the development stretch
 of GETTSIM is compared with the fetch script of its adapter. Target lengths and numbers of sections
 are left out, so that an adjustment of a target length breaks no test.
@@ -82,13 +87,23 @@ class History:
         git(repositories, "clone", "--quiet", "--no-checkout", *options, self.folder.as_uri(), str(clone))
         return clone
 
+    def clip(self, repositories: Path, last: str, name: str = "alpha") -> Path:
+        """A clipped clone that ends at the state ``last``."""
+        clone = repositories / name
+        clone.mkdir(parents=True)
+        git(clone, "init", "--quiet", "--initial-branch=main")
+        git(clone, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", self.folder.as_uri(),
+            f"{self[last]}:refs/heads/development")
+        git(clone, "symbolic-ref", "HEAD", "refs/heads/development")
+        return clone
+
 
 @pytest.fixture(scope="session")
 def history(tmp_path_factory) -> History:
     folder = tmp_path_factory.mktemp("cut-rule") / "history"
     folder.mkdir()
     git(folder, "init", "--quiet", "--initial-branch=main")
-    # A clone may ask for part of the history only, and for a single commit later on.
+    # A clone may ask for part of the history only, and a clipped clone for a single commit.
     git(folder, "config", "uploadpack.allowFilter", "true")
     git(folder, "config", "uploadpack.allowAnySHA1InWant", "true")
     states = {}
@@ -330,11 +345,88 @@ def test_the_sections_are_counted_from_the_first_state():
 # C6: the clone
 
 
-def test_a_missing_clone_is_named_with_the_command_that_clones_it(history, write_rule, repositories):
+def full_remedy(url: str, folder: Path, name: str = "alpha") -> str:
+    return (f"the full check reads a full clone outside the working tree; make one with: "
+            f"git clone --no-checkout {url} {folder / name} and check it with --repositories {folder}; "
+            f"a clipped clone is checked with --development")
+
+
+def test_a_missing_clone_is_named_with_the_command_that_makes_a_full_clone(history, write_rule, repositories):
+    """The printed command makes a full clone, and on it the rule holds."""
     clone = repositories / "alpha"
+    rule = write_rule({"alpha": alpha(history, repository=history.folder.as_uri())})
+    message = failure(rule, repositories)
+    assert message == (f"error: there is no clone of alpha: {clone} does not exist; "
+                       f"{full_remedy(history.folder.as_uri(), repositories)}")
+    command = shlex.split(message.split("make one with: ", 1)[1].split(" and check it with", 1)[0])
+    assert command[:3] == ["git", "clone", "--no-checkout"] and not any("--filter" in part for part in command)
+    repositories.mkdir()
+    git(repositories, *command[1:])
+    assert run(rule, repositories) == 0
+
+
+def test_a_full_clone_is_never_sent_into_the_working_tree(history, write_rule, tmp_path, monkeypatch):
+    """When the folder of the clones lies inside the working tree, as ``repositories/`` does, the
+    remedy names the folder of the full clones beside the repository."""
+    tree, full_clones = tmp_path / "tree", tmp_path / "clones"
+    monkeypatch.setattr(cut_rule, "WORKING_TREE", tree)
+    monkeypatch.setattr(cut_rule, "FULL_CLONES", full_clones)
+    repositories = tree / "repositories"
+    history.clip(repositories, "m2")
+    message = failure(write_rule(), repositories)
+    assert message == (f"error: {repositories / 'alpha'} holds no commit {history['m3']}, the first state of the "
+                       f"measurement stretch of alpha; {full_remedy(REPOSITORY, full_clones)}")
+
+
+def test_a_full_clone_that_is_there_is_named_with_the_check_alone(history, write_rule, tmp_path, monkeypatch, capsys):
+    """Git refuses to clone into a folder that exists, so the remedy names only the check."""
+    tree, full_clones = tmp_path / "tree", tmp_path / "clones"
+    monkeypatch.setattr(cut_rule, "WORKING_TREE", tree)
+    monkeypatch.setattr(cut_rule, "FULL_CLONES", full_clones)
+    repositories = tree / "repositories"
+    history.clip(repositories, "m2")
+    history.clone(full_clones)
+    rule = write_rule()
+    message = failure(rule, repositories)
+    assert message == (f"error: {repositories / 'alpha'} holds no commit {history['m3']}, the first state of the "
+                       f"measurement stretch of alpha; the full check reads a full clone outside the working tree; "
+                       f"check the one at {full_clones / 'alpha'} with --repositories {full_clones}; "
+                       f"a clipped clone is checked with --development")
+    assert "git clone" not in message
+    assert run(rule, full_clones) == 0
+
+
+def test_the_printed_command_quotes_the_path(history, write_rule, tmp_path):
+    repositories = tmp_path / "two words"
+    command = failure(write_rule(), repositories).split("make one with: ", 1)[1].split(" and check it with", 1)[0]
+    assert shlex.split(command)[-2:] == [REPOSITORY, str(repositories / "alpha")]
+
+
+def test_a_shallow_clone_is_named_with_the_command_that_makes_a_full_clone(history, write_rule, repositories):
+    clone = history.clone(repositories, "alpha", "--depth", "2")
     assert failure(write_rule(), repositories) == (
-        f"error: there is no clone of alpha: {clone} does not exist; clone it with: "
-        f"git clone --filter=blob:none --no-checkout {REPOSITORY} {clone}")
+        f"error: the history of {clone} is cut off (a shallow clone); the full check reads a full clone outside the "
+        f"working tree; move {clone} away, then make one with: git clone --no-checkout {REPOSITORY} {clone} and "
+        f"check it with --repositories {repositories}; a clipped clone is checked with --development")
+
+
+def test_a_missing_commit_is_named_and_not_fetched(history, write_rule, repositories):
+    clone = history.clone(repositories, "alpha", "--filter=blob:none", "--single-branch", "--branch", "main")
+    assert git(clone, "config", "remote.origin.promisor") == "true"
+    rule = write_rule({"alpha": alpha(history, acceptance=("m6", "x1", 4))})
+    message = failure(rule, repositories)
+    assert message == (
+        f"error: {clone} holds no commit {history['x1']}, the last state of the acceptance stretch of alpha; "
+        f"the full check reads a full clone outside the working tree; move {clone} away, then make one with: "
+        f"git clone --no-checkout {REPOSITORY} {clone} and check it with --repositories {repositories}; "
+        f"a clipped clone is checked with --development")
+    assert not succeeds(clone, "cat-file", "-e", history["x1"], lazy_fetch=False)
+
+
+def test_the_full_check_refuses_a_clipped_clone(history, write_rule, repositories):
+    history.clip(repositories, "m2")
+    assert failure(write_rule(), repositories).startswith(
+        f"error: {repositories / 'alpha'} holds no commit {history['m3']}, the first state of the measurement stretch")
 
 
 @pytest.mark.parametrize("content, complaint", [
@@ -385,33 +477,144 @@ def test_variables_that_name_another_repository_are_ignored(history, write_rule,
     assert run(write_rule(), repositories) == 0
 
 
-def test_the_printed_command_quotes_the_path(history, write_rule, tmp_path):
-    repositories = tmp_path / "two words"
-    command = failure(write_rule(), repositories).split("clone it with: ", 1)[1]
-    assert shlex.split(command)[-2:] == [REPOSITORY, str(repositories / "alpha")]
+# The development stretch alone, on a clipped clone
 
 
-def test_a_shallow_clone_is_named_with_the_command_that_completes_it(history, write_rule, repositories):
+def development(rule: Path, repositories: Path, *names: str) -> int:
+    return run(rule, repositories, "--development", *names)
+
+
+def development_failure(rule: Path, repositories: Path, *names: str) -> str:
+    return failure(rule, repositories, "--development", *names)
+
+
+def test_the_development_check_reports_the_development_stretch_alone(history, write_rule, repositories, capsys):
+    history.clip(repositories, "m2")
+    assert development(write_rule(), repositories) == 0
+    h = history
+    assert capsys.readouterr().out == f"""\
+alpha  {REPOSITORY}  target length 2
+  development  2 revisions, 1 section
+    section 1  revisions 1 to 2  {h['m0']} {h['m2']}
+    state 0  {h['m0']}
+    state 1  {h['m1']}
+    state 2  {h['m2']}
+
+the rule holds for the development stretch of alpha; the other stretches were not checked
+"""
+
+
+def test_the_development_check_holds_where_measurement_starts_at_the_last_development_state(
+        history, write_rule, repositories, capsys):
+    """The clipped clone holds the first state of the measurement stretch, since it is the last
+    development state, and no later one."""
+    rule = write_rule({"alpha": alpha(history, development=("m0", "m3", 3))})
+    clone = history.clip(repositories, "m3")
+    assert succeeds(clone, "cat-file", "-e", history["m3"], lazy_fetch=False)
+    assert not any(succeeds(clone, "cat-file", "-e", history[name], lazy_fetch=False) for name in ("m4", "m6", "m9"))
+    assert development(rule, repositories) == 0
+    out = capsys.readouterr().out
+    assert "  development  3 revisions, 2 sections\n" in out and "measurement" not in out
+    assert out.endswith("\nthe rule holds for the development stretch of alpha; the other stretches were not checked\n")
+
+
+def clip_remedy(clone: Path, rule: Path, repositories: Path, move: bool = True) -> str:
+    first = f"move {clone} away, then " if move else ""
+    return (f"{first}make a clipped clone with: uv run python cases/clip_clones.py --rule {rule} "
+            f"--repositories {repositories} alpha")
+
+
+def add_unreachable_later_commit(clone: Path, history: History) -> None:
+    git(clone, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", history.folder.as_uri(),
+        f"{history['x1']}:refs/heads/gone")
+    git(clone, "update-ref", "-d", "refs/heads/gone")
+    assert git(clone, "for-each-ref") == f"{history['m2']} commit\trefs/heads/development"
+
+
+def borrow_from_a_full_clone(clone: Path, history: History) -> None:
+    full = history.clone(clone.parent.parent / "elsewhere", "alpha")
+    (clone / ".git" / "objects" / "info" / "alternates").write_text(f"{full / '.git' / 'objects'}\n", "utf-8")
+
+
+@pytest.mark.parametrize("make, count", [
+    (lambda history, repositories: history.clone(repositories), 10),
+    (lambda history, repositories: add_unreachable_later_commit(history.clip(repositories, "m2"), history), 10),
+    (lambda history, repositories: borrow_from_a_full_clone(history.clip(repositories, "m2"), history), 10),
+], ids=["full clone", "unreachable later commit", "alternates"])
+def test_the_development_check_refuses_a_clone_with_later_history(history, write_rule, repositories, make, count):
+    """Every commit after ``m2`` counts, reachable or not, in the clone or in its alternates: ``s1``,
+    ``s2``, ``m3`` to ``m9`` and ``x1``."""
+    make(history, repositories)
+    clone, rule = repositories / "alpha", write_rule()
+    assert development_failure(rule, repositories) == (
+        f"error: {clone} holds history after the last development state {history['m2']}: {count} commits that are "
+        f"neither that state nor one of its ancestors; {clip_remedy(clone, rule, repositories)}")
+
+
+def test_the_later_commits_of_a_clone_are_counted_without_naming_a_later_state(history, repositories):
+    clone = history.clip(repositories, "m2")
+    assert cut_rule.later_commits(clone, history["m2"]) == 0
+    assert cut_rule.later_commits(clone, history["m1"]) == 1  # m2 comes after m1
+    add_unreachable_later_commit(clone, history)
+    assert cut_rule.later_commits(clone, history["m2"]) == 10
+
+
+def test_the_development_check_without_a_clone_names_the_clip_script(history, write_rule, repositories):
+    rule = write_rule()
+    clone = repositories / "alpha"
+    assert development_failure(rule, repositories) == (
+        f"error: there is no clone of alpha: {clone} does not exist; "
+        f"{clip_remedy(clone, rule, repositories, move=False)}")
+
+
+def test_the_development_check_on_a_shallow_clone_names_the_clip_script(history, write_rule, repositories):
+    rule = write_rule()
     clone = history.clone(repositories, "alpha", "--depth", "2")
-    assert failure(write_rule(), repositories) == (
-        f"error: the history of {clone} is cut off (a shallow clone); complete it with: "
-        f"git -C {clone} fetch --unshallow")
+    assert development_failure(rule, repositories) == (
+        f"error: the history of {clone} is cut off (a shallow clone); {clip_remedy(clone, rule, repositories)}")
 
 
-def test_a_missing_commit_is_named_and_not_fetched(history, write_rule, repositories):
-    clone = history.clone(repositories, "alpha", "--filter=blob:none", "--single-branch", "--branch", "main")
-    assert git(clone, "config", "remote.origin.promisor") == "true"
-    rule = write_rule({"alpha": alpha(history, acceptance=("m6", "x1", 4))})
-    message = failure(rule, repositories)
-    assert message == (
-        f"error: {clone} holds no commit {history['x1']}, the last state of the acceptance stretch of alpha; "
-        f"fetch it with: git -C {clone} fetch --filter=blob:none origin {history['x1']}")
-    assert not succeeds(clone, "cat-file", "-e", history["x1"], lazy_fetch=False)
-    # The command the message names brings the commit into this clone of a single branch.
-    command = shlex.split(message.split("fetch it with: ", 1)[1])
-    assert command[:3] == ["git", "-C", str(clone)]
-    git(clone, *command[3:])
-    assert succeeds(clone, "cat-file", "-e", history["x1"], lazy_fetch=False)
+def test_the_development_check_on_a_clone_without_the_stretch_names_the_clip_script(history, write_rule, repositories):
+    rule = write_rule({"alpha": alpha(history, development=("m0", "m3", 3))})
+    clone = history.clip(repositories, "m2")
+    assert development_failure(rule, repositories) == (
+        f"error: {clone} holds no commit {history['m3']}, the last state of the development stretch of alpha; "
+        f"{clip_remedy(clone, rule, repositories)}")
+
+
+def test_the_clip_command_names_only_the_options_that_differ(history, write_rule, repositories, monkeypatch):
+    rule = write_rule()
+    monkeypatch.setattr(cut_rule, "RULE", rule)
+    monkeypatch.setattr(cut_rule, "REPOSITORIES", repositories)
+    with pytest.raises(SystemExit) as raised:
+        cut_rule.main(["--development"])
+    assert raised.value.code.endswith("make a clipped clone with: uv run python cases/clip_clones.py alpha")
+
+
+def test_no_remedy_makes_a_partial_clone_or_brings_later_history_into_the_clones(
+        history, write_rule, tmp_path, monkeypatch):
+    """Every remedy either makes a full clone outside the working tree or names the clip script."""
+    tree = tmp_path / "tree"
+    monkeypatch.setattr(cut_rule, "WORKING_TREE", tree)
+    monkeypatch.setattr(cut_rule, "FULL_CLONES", tmp_path / "clones")
+    repositories = tree / "repositories"
+    rule = write_rule()
+    messages = [failure(rule, repositories), development_failure(rule, repositories)]
+    history.clone(repositories, "alpha", "--depth", "2")
+    messages += [failure(rule, repositories), development_failure(rule, repositories)]
+    git(repositories, "clone", "--quiet", "--no-checkout", history.folder.as_uri(), "full")
+    (repositories / "alpha").rename(tmp_path / "shallow")
+    (repositories / "full").rename(repositories / "alpha")
+    messages.append(development_failure(rule, repositories))
+    (repositories / "alpha").rename(tmp_path / "full")
+    history.clip(repositories, "m2")
+    messages.append(failure(rule, repositories))
+    for message in messages:
+        assert "--filter" not in message and "fetch" not in message and "unshallow" not in message, message
+        remedy = message.split("; ", 1)[1]
+        assert "make a clipped clone with: uv run python cases/clip_clones.py" in remedy or \
+            f"git clone --no-checkout {REPOSITORY} {tmp_path / 'clones' / 'alpha'} " in remedy, message
+        assert f"git clone --no-checkout {REPOSITORY} {repositories}" not in remedy, message
 
 
 # C7: every core of the rule, or some only

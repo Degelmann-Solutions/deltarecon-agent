@@ -27,15 +27,19 @@ measured on.
 | What | Where |
 |---|---|
 | The adapter of each core: two classes for DeltaRecon's protocol, a worker, the stage lists, a domain text, the lock of the pinned environment, a fetch script. Three cores are planned; GETTSIM is the first. | `cores/<core>/` |
-| The cut rule (the stretches of each core by commit hash) and the script that checks it | `cases/` |
+| The cut rule (the stretches of each core by commit hash), the script that checks it and the script that makes the clipped clones | `cases/` |
 | The case lists of the development stretches, and the hash of each case list held back | `cases/`, not yet in the repository |
 | The tests of the adapters | `tests/cores/<core>/` |
 | The tests of the cut rule | `tests/cases/` |
 
-Three folders are never committed: `repositories/` holds the clones of the cores,
-`environments/` their pinned environments, and `runs/` the output of runs. No file of a core
-is part of this repository. A core is named by repository URL and commit hash. It gets a fetch
-script with its adapter; until then its history is cloned with Git, see "The cut rule".
+Three folders are never committed: `repositories/` holds the clipped clones of the cores,
+`environments/` their pinned environments, and `runs/` the output of runs. A clipped clone ends
+at the last state of the development stretch of its core: it holds that state and its ancestors
+with every file, nothing later and no remote. The full clones lie outside the working tree, in
+the folder `deltarecon-cores-clones` beside the repository; the full check of the cut rule reads
+them. No file of a core is part of this repository. A core is named by repository URL and
+commit hash. The fetch script of its adapter makes its clipped clone; for a core without an
+adapter the clip script of the cut rule does, see "The cut rule".
 
 The package of the agent and the folders `cores/` and `cases/` import nothing from each other.
 
@@ -47,7 +51,7 @@ core ships at the first state of the development stretch. [DOMAIN.md](cores/gett
 says what the results mean; the module text of `gettsim_adapter.py` says how a release is
 named and run.
 
-Fetch the clone and build the pinned environment once:
+Make the clipped clone and build the pinned environment once:
 
 ```
 uv sync
@@ -83,18 +87,33 @@ what may still change.
 any move for a state that does not run. It prints every section of each stretch with its
 revisions and its first and last commit, then every commit of the stretch, and stops at the
 first error. It reads the clones without network.
-GETTSIM is cloned by the fetch script of its adapter; the two cores without an adapter yet are
-cloned with Git, history only:
+
+The clones lie in two places. `repositories/` holds clipped clones, which end at the last state
+of the development stretch, so that the held-back history cannot be read there by accident.
+`cases/clip_clones.py` makes them from the rule; the fetch script of an adapter makes the same
+clone for its core, and each script accepts the clone of the other. Neither changes a folder
+that exists: a clipped clone that is right is accepted without network, anything else is
+refused with the reason. On the clipped clones `--development` checks the development stretch
+alone:
 
 ```
-uv run python cores/gettsim/fetch.py
-git clone --filter=blob:none --no-checkout https://github.com/OasisLMF/OasisLMF repositories/oasislmf
-git clone --filter=blob:none --no-checkout https://github.com/Degelmann-Solutions/delib-testbed repositories/delib-testbed
-uv run python cases/cut_rule.py
+uv run python cases/clip_clones.py
+uv run python cases/cut_rule.py --development
 ```
 
-Names of cores as arguments restrict the check to these cores, for example
-`uv run python cases/cut_rule.py gettsim`.
+The full check of all three stretches reads the full clones in `deltarecon-cores-clones` beside
+the repository, outside the working tree. They are cloned with every file and without a working
+tree:
+
+```
+git clone --no-checkout https://github.com/ttsim-dev/gettsim ../deltarecon-cores-clones/gettsim
+git clone --no-checkout https://github.com/OasisLMF/OasisLMF ../deltarecon-cores-clones/oasislmf
+git clone --no-checkout https://github.com/Degelmann-Solutions/delib-testbed ../deltarecon-cores-clones/delib-testbed
+uv run python cases/cut_rule.py --repositories ../deltarecon-cores-clones
+```
+
+Names of cores as arguments restrict either script to these cores, for example
+`uv run python cases/cut_rule.py --development gettsim`.
 
 ## Tests
 
@@ -104,9 +123,10 @@ uv run pytest -m real_core
 ```
 
 The first command runs the default suite. It reads no file of a core and uses no network: the
-adapter runs on a small history with a stand-in core that the tests write, and the script of
-the cut rule on a small history of its own. The second command runs the tests on the real
-core; it fetches the clone and builds the environment by script when they are missing.
+adapter and its fetch script run on a small history with a stand-in core that the tests write,
+and the scripts of the cut rule on small histories of their own. The second command runs the
+tests on the real core; it makes the clipped clone and builds the environment by script when
+they are missing.
 
 ## Licence
 

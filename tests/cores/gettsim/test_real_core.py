@@ -1,13 +1,14 @@
-"""The GETTSIM adapter on the real core: the clone under ``repositories/`` and the pinned
-environment under ``environments/``.
+"""The GETTSIM adapter on the real core: the clipped clone under ``repositories/`` and the
+pinned environment under ``environments/``.
 
     uv run pytest -m real_core
 
-Every test here is marked ``real_core`` and deselected by default. The session fetches the
-clone and builds the environment by script; both scripts do nothing when their work is done,
-and the fetch uses the network only for what the clone lacks. No file of the core is part of
-this repository: the tests read the test modules and the tables of the first state from the
-clone and hold the stage lists against them.
+Every test here is marked ``real_core`` and deselected by default. The session makes the clone
+and builds the environment by script; both scripts do nothing when their work is done. The
+fetch script uses the network only when there is no clone: a clipped clone that is there is
+accepted without network, and any other folder stops the session with the reason. No file of
+the core is part of this repository: the tests read the test modules and the tables of the
+first state from the clone and hold the stage lists against them.
 
 The acceptance of the adapter, by test:
 
@@ -112,7 +113,8 @@ def at_first_state(path: str) -> str:
 
 @pytest.fixture(scope="session")
 def real_core():
-    """The clone with every file of the development stretch and the pinned environment, by script."""
+    """The clipped clone, which ends at the last state of the development stretch, and the pinned
+    environment, by script."""
     for script in ("fetch.py", "build_environment.py"):
         done = subprocess.run([sys.executable, str(CORE / script)], capture_output=True, text=True)
         assert done.returncode == 0, done.stdout + done.stderr
