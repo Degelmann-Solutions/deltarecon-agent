@@ -1,5 +1,5 @@
 <!-- bmad:context -->
-<!-- Verified 2026-12-17 against def16e6. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
+<!-- Verified 2026-12-17 against 4662562. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
 
 ## deltarecon-agent
 
@@ -30,6 +30,14 @@ An agent that explains release deviations: given two results of a Life valuation
 - Add a trailer `Step: N` when a commit advances a step of the build process. N is the step number from 1 to 15; ask the maintainer if unsure. Other commits carry no trailer.
 - The agent only reads. It selects from the existing diff hunks of a revision and never writes or edits code under analysis.
 - The program decides whether an explanation is complete, never the agent or another model. A selection holds when it alone reproduces the revision's full deviation and dropping any single selected element no longer does (1-minimality).
+- The limits of the agent stand in the README, section "Limits". Never describe a limit as enforced before code enforces it; say that it is decided.
+- Never give the model a terminal. Give it named commands only: read, search, run a state, run a subset by element ID. With a terminal it could start the core past the counter, and counted runs are the measure.
+- Never give the tools of the agent network access. Only the loop talks to the model, and the address of the model is a setting.
+- Block writing and network access by the environment, never by the prompt alone. A probe attempts both before every episode; if either succeeds, the episode does not start.
+- Let the agent read model points and results down to the single contract; never cut them down to aggregates.
+- Count the budget in the program, never in the prompt. When it is used up, the interval search takes over the open intervals; report the total cost per case, the runs of this fallback included, and the share of cases that needed it.
+- Show the agent results only of the states and subsets it requested and of the two end states. Keep the folders of existing walks and the case lists out of its reach.
+- Let the agent work on a clone that ends at the last state of its case. Never use a clipped clone under `repositories/` for this: it ends at the last development state, not at the last state of the case.
 - Commands address elements by ID only ("apply these IDs"), never by hunk text, so that a syntactic mode can be added later without a rebuild.
 - When contract text, README, or a comment describes behaviour, change it in the same commit as the code and check it against the code.
 
