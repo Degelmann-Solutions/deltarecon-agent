@@ -79,9 +79,10 @@ commit back to its first one; the rule gives both commits and the number of revi
 header says how it counts, what each set is for, what happens when a state does not run, and
 what may still change.
 
-`cases/cut_rule.py` checks the rule against the clones and derives every section from it. It
-prints every section of each stretch with its revisions and its first and last commit, then
-every commit of the stretch, and stops at the first error. It reads the clones without network.
+`cases/cut_rule.py` checks the rule against the clones and derives the sections from it, before
+any move for a state that does not run. It prints every section of each stretch with its
+revisions and its first and last commit, then every commit of the stretch, and stops at the
+first error. It reads the clones without network.
 GETTSIM is cloned by the fetch script of its adapter; the two cores without an adapter yet are
 cloned with Git, history only:
 
