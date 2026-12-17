@@ -69,7 +69,9 @@ uv run deltarecon run runs/kindergeld/first/request.json \
     --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
 ```
 
-`replay`, `regression`, `derive`, `walk` and `search` of DeltaRecon take the same two options.
+`replay`, `regression`, `derive`, `walk`, `search` and `elements` of DeltaRecon take the same two
+options. `elements` splits a revision into its elements, and any subset of them runs on the state
+before it; the module text of `gettsim_adapter.py` says how.
 
 ## The cut rule
 

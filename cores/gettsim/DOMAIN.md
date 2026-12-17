@@ -155,6 +155,15 @@ are then those of the last enabled revision, and the table is that of the releas
 then names every revision that carries `data` as not shown: its change of a table is left out,
 while its changes of code and parameters are applied.
 
+A revision can also be split into elements, each a hunk of a file it changes, or a whole file it
+adds, deletes, or changes when the file is not UTF-8 before or after, and any subset of them
+applied to the state before it. The split is of a stage. It takes the files of the classes
+`code` and `parameter` and the table of the stage, under each file name the table has had; it
+leaves out the tables of other stages, every path without a class, and a file whose content
+stays the same, as when only its mode changes. A table element applies to the table the run
+reads, which is that of the input data of the release. A test module in the package has no
+class, so a subset keeps it as it was; the adapter runs no test of the core.
+
 ## Renamed names
 
 Inside the development stretch the core renames two columns and one table. The adapter
@@ -166,9 +175,22 @@ translates them; the export keeps the names of the first state.
 | `7e9a386b2320139e32023d42926aabdb0a223bcb` | `kaltmiete_m_hh` | `bruttokaltmiete_m_hh` | input of `gettsim_alg2`, `gettsim_kiz`, `gettsim_wg` and `gettsim_tax_transfer` |
 | `1685e7b6acea5dc493a19069a727138a09dc8e36` | `test_dfs_wg.csv` | `test_dfs_wohngeld.csv` | table of `gettsim_wg` |
 
-A rename applies to a commit that is the renaming revision or has it among its ancestors. For
-the commit of the code it decides the names passed to the core; for the commit of the table it
-decides the file name and the header that are read.
+For a whole state, a rename applies to a commit that is the renaming revision or has it among
+its ancestors. For the commit of the code it decides the names passed to the core; for the
+commit of the table it decides the file name and the header that are read.
+
+For a state that applies a subset of the elements of a revision, the names follow the content
+of that state. Of the names a column or the table file has had, the one that stands there applies
+when it is exactly one; otherwise the name of the release the elements are applied to, by the
+rule for a whole state. A column passed to the core counts as standing when it is a whole word
+of a file of the class `code`; a column read from the table, when it is a name of the header of
+that table; the table file, when the file is present. Code and table are judged each for
+itself: a subset with the renaming code and without the renamed table passes the new name to the
+core and reads the old one from the table. Half a rename is not bridged: code that holds both
+names is passed the name of the release, and the model points fail on what the core then raises.
+A subset that deletes the table file without adding it under another name leaves the stage
+without a table, and the run ends with an error; one that adds the new file and keeps the old
+one reads the file of the release.
 
 ## Environment
 
