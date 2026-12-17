@@ -11,6 +11,54 @@ build rests on: an adapter that lets DeltaRecon run a core someone else wrote, a
 rule, which says which part of the history of each core serves development and which part is
 held back.
 
+## Limits
+
+The limits say what the agent may see and do, and who decides that it is done. They are decided,
+and the agent will be built against them. None of them is enforced today, because there is no
+agent yet.
+
+A case is one deviation to explain. Its two end states are the states of the core that the older
+and the newer result were calculated on. An episode is the work of the agent on one case, from the
+first call to the model to the end of the search. A run is the calculation of one state, or of one
+subset of a revision, by DeltaRecon. The program is everything that is not the model: the loop that
+calls the model, DeltaRecon, the counter of the runs, and the probe of limit 4.
+
+1. **Read only.** The agent selects from the diff hunks of a revision and never writes code.
+2. **No terminal.** The model gets named commands only: read, search, run a state, run a subset
+   by element ID. With a terminal it could start the core past the counter, and counted runs are
+   the measure.
+3. **No network for the tools.** Only the loop talks to the model, and the address of the model
+   is a setting.
+4. **Enforced by the environment, not by the prompt.** Writing and network access are blocked by
+   technical means. A probe attempts both before every episode; if either succeeds, the episode
+   does not start. The means planned here is bubblewrap; the limit does not depend on it.
+5. **Model points and results are readable,** down to the single contract. The agent needs both.
+6. **The program judges.** Whether the deviation is fully explained is decided by the program,
+   never by the agent.
+7. **The program counts the budget.** When it is used up, the interval search of DeltaRecon takes
+   over the open intervals. Reported are the total cost per case, the runs of this fallback
+   included, and the share of cases that needed it.
+8. **Only requested states.** The agent sees the results of the states and subsets it requested
+   and of the two end states. The folder of an existing walk and the case lists are out of its
+   reach.
+9. **Nothing later than the case.** The agent works on a clone that ends at the last state of its
+   case.
+
+Not built yet, besides the agent itself: the enclosure that blocks writing and network access, the
+probe that tests it, a clone for each case, and a way to read the model points. The clipped clones
+described below cannot stand in for the clone of a case. All of them end at the last state of the
+development stretch: a case that ends earlier would still show later revisions, and a held-back
+case is not in them.
+
+Two risks remain:
+
+- The model may know GETTSIM and OasisLMF from its training. None of the limits changes that.
+- Texts in diffs and commit messages can contain instructions to the model. Under the limits the
+  damage is a worse search at most, because the agent cannot write and the program judges.
+
+How a company protects its model points and results is its own decision; this repository gives no
+recommendation.
+
 ## Folders
 
 A user of the agent needs three things. None of them is in the repository yet:
