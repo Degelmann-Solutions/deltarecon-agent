@@ -1,11 +1,11 @@
 """Check the cut rule against the clones of the cores and print the sections it gives.
 
-    uv run python cases/cut_rule.py [core ...] [--rule FILE] [--repositories FOLDER]
+    uv run python cases/cut_rule.py [core ...] [--development] [--rule FILE] [--repositories FOLDER]
 
 The rule, ``cut_rule.toml`` beside this script, names per core a repository, a target length and
 three stretches, each by its first state, its last state and its number of revisions; its header
-says what these terms mean. For every core this script reads the clone ``repositories/<core>``
-and checks, stopping at the first error:
+says what these terms mean. For every core this script reads the clone ``<FOLDER>/<core>`` and
+checks, stopping at the first error:
 
 - the clone is there, has a Git folder of its own, holds the whole history (no shallow clone)
   and holds every state the rule names;
@@ -21,13 +21,22 @@ It then prints, per stretch, every section with its revisions, its first and its
 and then every state, oldest first, numbered by the revisions before it. Hashes are printed in
 full. With core names as arguments only these cores are checked.
 
+The full check needs the full clones, which lie outside the working tree, in the folder
+``deltarecon-cores-clones`` beside this repository: name it with ``--repositories``. The folder
+``repositories/`` of this repository, the default, holds clipped clones only (see
+``clip_clones.py``): each ends at the last state of the development stretch. On them
+``--development`` checks the development stretch alone, its chain and its sections, and prints
+it; the clone must be clipped, that is, hold no commit that is neither the last development
+state nor one of its ancestors, reachable or not, its alternates included.
+
 An error goes to standard error as a line that starts with ``error:``, and the exit status is
-not 0. The script uses no network: Git runs with lazy fetching switched off, and a missing
-clone, a shallow one or a missing commit is reported with the Git command that remedies it. A
-folder under ``repositories/`` without a Git folder of its own is refused before Git runs in it,
-and Git never looks above the folder of the clone, so it never acts on the repository above.
-The script uses the standard library and the ``git`` command and imports nothing from
-``cores/``.
+not 0. The script uses no network: Git runs with lazy fetching switched off. A missing clone, a
+shallow one or a missing commit is reported with its remedy: for the full check a full clone
+outside the working tree, for ``--development`` the clip script. No remedy makes a partial
+clone or brings later history into ``repositories/``. A folder without a Git folder of its own
+is refused before Git runs in it, and Git never looks above the folder of the clone, so it never
+acts on the repository above. The script uses the standard library and the ``git`` command and
+imports nothing from ``cores/``.
 """
 from __future__ import annotations
 
@@ -42,8 +51,11 @@ from pathlib import Path
 from typing import NoReturn
 
 HERE = Path(__file__).resolve().parent
+WORKING_TREE = HERE.parent
 RULE = HERE / "cut_rule.toml"
-REPOSITORIES = HERE.parent / "repositories"
+REPOSITORIES = WORKING_TREE / "repositories"
+FULL_CLONES = WORKING_TREE.parent / "deltarecon-cores-clones"  # beside the repository
+CLIP_HINT = "uv run python cases/clip_clones.py"
 STRETCHES = ("development", "measurement", "acceptance")
 FULL_HASH = re.compile(r"[0-9a-f]{40}")
 CORE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -179,23 +191,74 @@ def has_commit(clone: Path, state: str) -> bool:
     return git(clone, "cat-file", "-e", f"{state}^{{commit}}", check=False).returncode == 0
 
 
-def open_clone(name: str, core: dict, repositories: Path) -> Path:
-    """The clone of the core, after the checks that need no stretch."""
+def later_commits(clone: Path, last: str) -> int:
+    """The number of commits in the object store of ``clone`` that are neither ``last`` nor one
+    of its ancestors: reachable or not, those of its alternates included, replace references not
+    followed. A clone holds no history after ``last`` exactly when there is none. The test names
+    no later state, since a later stretch may start at ``last``."""
+    listed = git(clone, "--no-replace-objects", "cat-file", "--batch-all-objects", "--unordered",
+                 "--batch-check=%(objecttype) %(objectname)").stdout.decode("ascii").splitlines()
+    commits = {line.partition(" ")[2] for line in listed if line.startswith("commit ")}
+    ancestors = git(clone, "--no-replace-objects", "rev-list", last).stdout.decode("ascii").split()
+    return len(commits.difference(ancestors))
+
+
+def inside(folder: Path, other: Path) -> bool:
+    return folder.resolve().is_relative_to(other.resolve())
+
+
+def full_remedy(name: str, core: dict, clone: Path, repositories: Path) -> str:
+    """How to get a full clone, outside the working tree, with every file, never under
+    ``repositories/``; or, when there is one already, how to check it."""
+    folder = FULL_CLONES if inside(repositories, WORKING_TREE) else repositories
+    target = folder / name
+    if target != clone and os.path.lexists(target):
+        how = f"check the one at {shlex.quote(str(target))} with --repositories {shlex.quote(str(folder))}"
+    else:
+        first = f"move {shlex.quote(str(clone))} away, then " if target == clone and os.path.lexists(clone) else ""
+        how = (f"{first}make one with: git clone --no-checkout {shlex.quote(core['repository'])} "
+               f"{shlex.quote(str(target))} and check it with --repositories {shlex.quote(str(folder))}")
+    return f"the full check reads a full clone outside the working tree; {how}; a clipped clone is checked with --development"
+
+
+def clip_remedy(name: str, clone: Path, rule: Path, repositories: Path) -> str:
+    """How to get a clipped clone: with the clip script, after the folder in the way is moved."""
+    options = []
+    if rule.resolve() != Path(RULE).resolve():
+        options += ["--rule", str(rule)]
+    if repositories.resolve() != Path(REPOSITORIES).resolve():
+        options += ["--repositories", str(repositories)]
+    first = f"move {shlex.quote(str(clone))} away, then " if os.path.lexists(clone) else ""
+    return f"{first}make a clipped clone with: {CLIP_HINT} {shlex.join([*options, name])}"
+
+
+def open_clone(name: str, core: dict, rule: Path, repositories: Path, development: bool) -> Path:
+    """The clone of the core, after the checks that need no chain. With ``development`` only the
+    states of the development stretch are needed, and the clone must hold no later history."""
     clone = repositories / name
-    quoted = shlex.quote(str(clone))
-    if not clone.exists():
-        fail(f"there is no clone of {name}: {clone} does not exist; clone it with: "
-             f"git clone --filter=blob:none --no-checkout {shlex.quote(core['repository'])} {quoted}")
+
+    def remedy() -> str:
+        return clip_remedy(name, clone, rule, repositories) if development else \
+            full_remedy(name, core, clone, repositories)
+
+    if not os.path.lexists(clone):
+        fail(f"there is no clone of {name}: {clone} does not exist; {remedy()}")
     require_own_git_folder(clone)
     if git(clone, "rev-parse", "--is-shallow-repository").stdout.strip() != b"false":
-        fail(f"the history of {clone} is cut off (a shallow clone); complete it with: "
-             f"git -C {quoted} fetch --unshallow")
-    for stretch in STRETCHES:
+        fail(f"the history of {clone} is cut off (a shallow clone); {remedy()}")
+    for stretch in ("development",) if development else STRETCHES:
         for key in ("first", "last"):
             state = core[stretch][key]
             if not has_commit(clone, state):
                 fail(f"{clone} holds no commit {state}, the {key} state of the {stretch} stretch of {name}; "
-                     f"fetch it with: git -C {quoted} fetch --filter=blob:none origin {state}")
+                     f"{remedy()}")
+    if development:
+        last = core["development"]["last"]
+        later = later_commits(clone, last)
+        if later:
+            fail(f"{clone} holds history after the last development state {last}: "
+                 f"{plural(later, 'commit')} that {'is' if later == 1 else 'are'} neither that state nor one of "
+                 f"its ancestors; {remedy()}")
     return clone
 
 
@@ -213,13 +276,15 @@ def chain(clone: Path, name: str, stretch: str, entry: dict) -> list[str]:
     return states
 
 
-def check_core(name: str, core: dict, repositories: Path) -> list[str]:
-    """Check the rule of one core against its clone; the lines that report it."""
-    clone = open_clone(name, core, repositories)
-    chains = {stretch: chain(clone, name, stretch, core[stretch]) for stretch in STRETCHES}
+def check_core(name: str, core: dict, rule: Path, repositories: Path, development: bool = False) -> list[str]:
+    """Check the rule of one core against its clone; the lines that report it. With
+    ``development`` only the development stretch is checked."""
+    clone = open_clone(name, core, rule, repositories, development)
+    stretches = ("development",) if development else STRETCHES
+    chains = {stretch: chain(clone, name, stretch, core[stretch]) for stretch in stretches}
     # A stretch that starts on another line beside the one before can hold the same changes as other
     # commits, so comparing hashes is not enough; descent also rules out a shared revision.
-    for earlier, later in zip(STRETCHES, STRETCHES[1:]):
+    for earlier, later in zip(stretches, stretches[1:]):
         last, first = core[earlier]["last"], core[later]["first"]
         if git(clone, "merge-base", "--is-ancestor", last, first, check=False).returncode:
             fail(f"{name}: the {later} stretch does not follow the {earlier} stretch: its first state {first} "
@@ -227,7 +292,7 @@ def check_core(name: str, core: dict, repositories: Path) -> list[str]:
     length = core["target_length"]
     lines = [f"{name}  {core['repository']}  target length {length}"]
     width = max(len(stretch) for stretch in STRETCHES)
-    for stretch in STRETCHES:
+    for stretch in stretches:
         states = chains[stretch]
         revisions = len(states) - 1
         spans = sections(revisions, length)
@@ -247,9 +312,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Check the cut rule against the clones of the cores and print the sections it gives.")
     parser.add_argument("cores", nargs="*", metavar="core", help="check only these cores (default: every core of the rule)")
+    parser.add_argument("--development", action="store_true",
+                        help="check the development stretch alone, on clipped clones")
     parser.add_argument("--rule", type=Path, default=RULE, help="the rule (default: cut_rule.toml beside this script)")
     parser.add_argument("--repositories", type=Path, default=REPOSITORIES,
-                        help="the folder that holds a clone per core (default: repositories/ of this repository)")
+                        help="the folder that holds a clone per core (default: repositories/ of this repository, "
+                             "which holds clipped clones; the full clones lie in deltarecon-cores-clones beside it)")
     arguments = parser.parse_args(argv)
     cores = load_rule(arguments.rule)
     names = list(dict.fromkeys(arguments.cores)) or list(cores)
@@ -259,8 +327,13 @@ def main(argv: list[str] | None = None) -> int:
     for position, name in enumerate(names):
         if position:
             print()
-        print("\n".join(check_core(name, cores[name], arguments.repositories)), flush=True)
-    print(f"\nthe rule holds for {', '.join(names)}")
+        print("\n".join(check_core(name, cores[name], arguments.rule, arguments.repositories, arguments.development)),
+              flush=True)
+    if arguments.development:
+        print(f"\nthe rule holds for the development stretch of {', '.join(names)}; "
+              "the other stretches were not checked")
+    else:
+        print(f"\nthe rule holds for {', '.join(names)}")
     return 0
 
 

@@ -56,7 +56,8 @@
 # revisions its sections cover after the moves; a group left without a revision is dropped. Merged
 # sections are reported apart and never count towards the threshold.
 #
-# The key of a core is the name of its clone under repositories/. Every state is a full hash.
+# The key of a core is the name of its clipped clone under repositories/ and of its full clone in
+# deltarecon-cores-clones beside the repository. Every state is a full hash.
 
 reservation = """\
 Only the target length may change, not the boundaries of the stretches. It may differ by core. \

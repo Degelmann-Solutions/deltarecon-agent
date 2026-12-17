@@ -43,11 +43,13 @@ they take an identity that names another ``engine_version``, none, or a kind thi
 not record.
 
 The clone is ``<repositories>/gettsim``; without ``--repositories`` the folder is
-``repositories/`` of this repository. ``fetch.py`` creates the clone. It is read with ``git``,
-with the user's and the system's configuration, replace references and lazy fetching switched
-off: nothing is written to it and no network is used. Git honours the switch for lazy fetching
-(``GIT_NO_LAZY_FETCH``) from version 2.45 on; with an older Git a file the clone lacks would be
-fetched.
+``repositories/`` of this repository. ``fetch.py`` creates it as a clipped clone: it ends at the
+last state of the development stretch, holds every file of that state and its ancestors, and
+stores no remote, so a later commit is no commit of the clone. It is read with ``git``, with
+the user's and the system's configuration, replace references and lazy fetching switched off:
+nothing is written to it and no network is used. Git honours the switch for lazy fetching
+(``GIT_NO_LAZY_FETCH``) from version 2.45 on; with an older Git a partial clone would fetch a
+file it lacks.
 
 Renamed names
 -------------
@@ -237,7 +239,7 @@ def _blobs(git_dir: Path, object_ids: list[str]) -> list[bytes]:
         head = output[position:end].decode("ascii", "replace").split(" ") if end >= 0 else []
         if done.returncode or len(head) != 3 or head[0] != object_id:
             raise RuntimeError(f"the clone of {REPOSITORY_URL} does not hold the object {object_id}; "
-                               f"complete it with: {FETCH_HINT}")
+                               f"move it away and make it again with: {FETCH_HINT}")
         size = int(head[2])
         contents.append(output[end + 1:end + 1 + size])
         position = end + 1 + size + 1
@@ -417,8 +419,8 @@ def _locate(git_dir: Path, stage: declared.Stage, revision: str, input_revision:
               if line.endswith(" missing")]
     if answer.returncode or absent:
         raise Rejection("unknown_reference", f"The clone of {REPOSITORY_URL} does not hold the content of "
-                        f"{len(absent)} files of the commits {revision} and {input_revision}; complete it "
-                        f"with: {FETCH_HINT}")
+                        f"{len(absent)} files of the commits {revision} and {input_revision}; move it away "
+                        f"and make it again with: {FETCH_HINT}")
     return State(package, table_file, found[table_path][1],
                  _translator(git_dir, revision, declared.COLUMN_RENAMES), at_data)
 
@@ -559,8 +561,8 @@ class GettsimAdapter:
         git_dir = _clone(repositories)
         if _git(git_dir, "rev-parse", "--is-shallow-repository").stdout.strip() == b"true":
             raise UsageError(f"the history of the clone of {REPOSITORY_URL} is cut off (a shallow clone); the "
-                             "history between two revisions is read from a complete clone. Complete it with: "
-                             f"git --git-dir={git_dir} fetch --unshallow")
+                             f"history between two revisions is read from a complete clone. Move "
+                             f"{Path(repositories).resolve() / CLONE_NAME} away and make the clone with: {FETCH_HINT}")
         for revision in (old, new):
             _require_commit(git_dir, revision)
         listed = _git(git_dir, "rev-list", "--first-parent", new)
