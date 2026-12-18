@@ -45,10 +45,16 @@ calls the model, DeltaRecon, the counter of the runs, and the probe of limit 4.
    case.
 
 Not built yet, besides the agent itself: the enclosure that blocks writing and network access, the
-probe that tests it, a clone for each case, and a way to read the model points. The clipped clones
-described below cannot stand in for the clone of a case. All of them end at the last state of the
-development stretch: a case that ends earlier would still show later revisions, and a held-back
-case is not in them.
+probe that tests it, a clone for each case, and the agent's command to read model points. The
+clipped clones described below cannot stand in for the clone of a case. All of them end at the
+last state of the development stretch: a case that ends earlier would still show later
+revisions, and a held-back case is not in them.
+
+The model points of a GETTSIM state can be read today through DeltaRecon: `model-points` writes
+the tables of the state a run read, with every row of the table, also the rows of model points
+the run left out. It is decided that the agent's command will show only the rows of the model
+points of the run. OasisLMF and `delib-testbed` have no adapter yet, so their model points cannot
+be read.
 
 Two risks remain:
 
@@ -117,9 +123,12 @@ uv run deltarecon run runs/kindergeld/first/request.json \
     --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
 ```
 
-`replay`, `regression`, `derive`, `walk`, `search` and `elements` of DeltaRecon take the same two
-options. `elements` splits a revision into its elements, and any subset of them runs on the state
-before it; the module text of `gettsim_adapter.py` says how.
+`replay`, `regression`, `derive`, `walk`, `search`, `elements`, `model-points` and `breakdown` of
+DeltaRecon take the same two options. `elements` splits a revision into its elements, and any
+subset of them runs on the state before it; the module text of `gettsim_adapter.py` says how.
+`model-points` writes the model point tables of the state a recorded run read, and `breakdown`
+breaks a comparison down by the attributes of its model points; neither needs the pinned
+environment. [DOMAIN.md](cores/gettsim/DOMAIN.md) says what the tables hold.
 
 ## The cut rule
 

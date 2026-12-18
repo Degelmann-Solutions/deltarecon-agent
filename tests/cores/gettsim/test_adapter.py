@@ -38,6 +38,22 @@ The behaviours of the adapter, each with the tests that hold it:
   ``test_half_a_rename_passes_the_name_of_the_base_release``,
   ``test_code_and_table_may_use_different_names``; a set that does not apply:
   ``test_a_mixed_or_faulty_set_of_elements_is_refused``
+- the order of the refusals of ``open``: ``test_open_refuses_in_a_fixed_order``
+- the model point tables: of a whole state ``test_the_model_point_table_of_a_whole_state``; of a
+  revision state ``test_the_table_of_a_revision_state_is_held_or_moves``; of a subset state
+  ``test_the_table_of_a_subset_state_has_the_elements_applied``; renamed names
+  ``test_a_renamed_column_or_table_file_keeps_the_names_of_the_first_state``,
+  ``test_a_breakdown_compares_a_renamed_column_across_the_two_sides``; the identity and the
+  environment ``test_the_operation_reads_a_release_of_another_engine_version``,
+  ``test_the_operation_reads_no_environment_and_starts_no_worker``; refusals
+  ``test_the_operation_refuses_what_open_refuses``, ``test_a_table_the_operation_cannot_give_raises``,
+  ``test_a_person_or_a_year_that_is_no_whole_number_is_refused``,
+  ``test_a_table_without_a_read_column_or_not_in_utf8_is_refused``; lines, rows and values
+  ``test_the_table_is_read_as_the_worker_reads_it``; the kinds ``test_the_kinds_of_the_columns``,
+  ``test_the_domain_text_holds_the_kinds_of_the_columns``; through DeltaRecon
+  ``test_model_points_and_breakdown_through_deltarecon``,
+  ``test_a_table_the_operation_cannot_give_ends_the_command``,
+  ``test_a_table_that_holds_a_model_point_twice_is_refused``
 """
 from __future__ import annotations
 
@@ -49,6 +65,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -56,9 +73,10 @@ import pytest
 import gettsim_adapter
 import gettsim_stages
 import gettsim_worker
-from degelmann.deltarecon.documents import CHANGES_SCHEMA, document_bytes, schema_errors
+from degelmann.deltarecon.compare import compare_request_document
+from degelmann.deltarecon.documents import CHANGES_SCHEMA, artifact_reference, document_bytes, schema_errors
 from degelmann.deltarecon.elements import split
-from degelmann.deltarecon.protocol import ModelPointFailure, Rejection, UsageError
+from degelmann.deltarecon.protocol import ModelPointFailure, Rejection, TableColumn, UsageError
 
 CORE = Path(gettsim_adapter.__file__).resolve().parent
 STAGES = list(gettsim_stages.STAGES)
@@ -412,6 +430,32 @@ def test_an_enabled_revision_the_clone_lacks_does_not_apply(standin, scratch):
         with adapter.open(CHILD_BENEFIT, standin.release("N", "r0"), enabled, None, standin.repositories):
             pass
     assert (raised.value.code, raised.value.change_ids) == ("invalid_manifest", ["r2"])
+    assert list(scratch.iterdir()) == []
+
+
+def test_open_refuses_in_a_fixed_order(standin, tmp_path, monkeypatch, scratch):
+    """``open`` refuses a revision of another source first, then a missing environment, then an
+    identity it does not record, then a missing clone; each before anything is restored."""
+    adapter = gettsim_adapter.GettsimAdapter()
+    foreign = [{"id": "x", "realisation": {"type": "revision", "source": "toy_folders", "revision": "x"}}]
+    unrecorded = standin.release("N", "r0")
+    unrecorded["references"][3]["value"] = "gettsim-adapter 0, Python 2.7"
+    nowhere = tmp_path / "nowhere"
+
+    def refusal(release, enabled):
+        with pytest.raises((Rejection, UsageError)) as raised:
+            with adapter.open(CHILD_BENEFIT, release, enabled, None, nowhere):
+                pass
+        return raised.value
+
+    monkeypatch.setenv(gettsim_adapter.ENVIRONMENT_VARIABLE, str(tmp_path / "no-environment"))
+    assert refusal(unrecorded, foreign).code == "unsupported_realisation"
+    assert isinstance(refusal(unrecorded, []), UsageError)
+    monkeypatch.setenv(gettsim_adapter.ENVIRONMENT_VARIABLE, str(standin.environment))
+    rejection = refusal(unrecorded, [])
+    assert rejection.code == "unknown_reference" and "names the engine_version" in rejection.message
+    rejection = refusal(standin.release("N", "r0"), [])
+    assert rejection.code == "unknown_reference" and "There is no clone" in rejection.message
     assert list(scratch.iterdir()) == []
 
 
@@ -958,6 +1002,357 @@ def test_a_revision_whose_content_the_clone_lacks_is_refused(standin, tmp_path):
                                                "content of 1 files of the commits")
 
 
+# --- the model point tables --------------------------------------------------------------------
+
+ID_COLUMN = TableColumn("model_point_id", "key")
+
+
+def tables_of(standin, stage: str, release: dict, enabled=(), hold=frozenset()) -> tuple:
+    return gettsim_adapter.GettsimAdapter().model_point_tables(stage, release, list(enabled), None,
+                                                               standin.repositories, hold)
+
+
+def opened_ids(standin, stage: str, release: dict, enabled=(), hold=frozenset()) -> list[str]:
+    with gettsim_adapter.GettsimAdapter().open(stage, release, list(enabled), None, standin.repositories,
+                                               hold) as session:
+        return session.model_point_ids()
+
+
+def read_columns(stage: str) -> list[str]:
+    """The columns the worker reads, in the order of the generated table: the inputs, then the year."""
+    return list(dict.fromkeys([*gettsim_stages.STAGES[stage].inputs, "jahr"]))
+
+
+def columns_of(names) -> tuple:
+    return (ID_COLUMN, *(TableColumn(name, gettsim_stages.column_kind(name)) for name in names))
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_the_model_point_table_of_a_whole_state(standin, scratch, stage):
+    """One table, named as the table of the stage: its first column holds the ids of the session,
+    each once; the further columns are those the worker reads, in the order of the table, with
+    their kinds; the values are the texts of the table. Nothing is restored for it."""
+    release = standin.release("N", "r0")
+    (table,) = tables_of(standin, stage, release)
+    assert list(scratch.iterdir()) == []
+    ids = opened_ids(standin, stage, release)
+    assert table.name == gettsim_stages.STAGES[stage].table and table.links == ()
+    assert table.columns == columns_of(read_columns(stage))
+    assert [row[0] for row in table.rows] == ids and len(set(ids)) == len(ids) == 6
+    assert [row[1:] for row in table.rows] == standin.rows(stage, "r0", read_columns(stage))
+
+
+def test_the_table_of_a_revision_state_is_held_or_moves(standin):
+    """With enabled revisions the table is that of the release when ``input_data`` is held, and
+    that of the last revision otherwise: ``r3`` adds a row and changes the first one."""
+    release, enabled = standin.release("N", "r0"), enabled_changes(standin, "r1", "r2", "r3")
+    for hold, name in ((frozenset({"input_data"}), "r0"), (frozenset(), "r3")):
+        (table,) = tables_of(standin, CHILD_BENEFIT, release, enabled, hold)
+        assert [row[0] for row in table.rows] == opened_ids(standin, CHILD_BENEFIT, release, enabled, hold)
+        assert [row[1:] for row in table.rows] == standin.rows(CHILD_BENEFIT, name, read_columns(CHILD_BENEFIT))
+    assert len(table.rows) == 7
+
+
+def test_the_table_of_a_subset_state_has_the_elements_applied(standin):
+    """The table the worker reads: an element of the table laid over the table of the input data,
+    a renamed column under its name of the first state, and a renamed table file."""
+    change = element(split_up(standin, CHILD_BENEFIT, "parts"), table_path("test_dfs_kindergeld.csv"))
+    release = standin.release("N", "ready", "r0")
+    (table,) = tables_of(standin, CHILD_BENEFIT, release, [change])
+    assert [row[0] for row in table.rows] == opened_ids(standin, CHILD_BENEFIT, release, [change])
+    assert [row[1:] for row in table.rows] == standin.rows(CHILD_BENEFIT, "parts", read_columns(CHILD_BENEFIT))
+    assert len(table.rows) == 7
+    # The table element of r4 renames the rent column in the header; the column keeps its name.
+    (change,) = [change for change in split_up(standin, RENT, "r4")
+                 if change["realisation"]["path"] == table_path("test_dfs_alg2.csv")]
+    assert b"bruttokaltmiete_m_hh" in committed(standin, "r4", table_path("test_dfs_alg2.csv"))
+    (table,) = tables_of(standin, RENT, standin.release("N", "r3"), [change])
+    assert "kaltmiete_m_hh" in read_columns(RENT) and table.columns == columns_of(read_columns(RENT))
+    assert [row[1:] for row in table.rows] == standin.rows(RENT, "r4", read_columns(RENT))
+    # Every element of ``moved``: the table file is renamed and a rent raised.
+    changes, release = split_up(standin, HOUSING, "moved"), standin.release("N", "r0")
+    (table,) = tables_of(standin, HOUSING, release, changes)
+    assert table.name == "wg" and [row[0] for row in table.rows] == opened_ids(standin, HOUSING, release, changes)
+    assert [row[1:] for row in table.rows] == standin.rows(HOUSING, "moved", read_columns(HOUSING))
+    assert standin.rows(HOUSING, "moved", read_columns(HOUSING)) != standin.rows(HOUSING, "r0", read_columns(HOUSING))
+
+
+@pytest.mark.parametrize("stage", [RENT, HOUSING, FAVORABILITY])
+def test_a_renamed_column_or_table_file_keeps_the_names_of_the_first_state(standin, stage):
+    """The last state calls the rent column, the child benefit basis and the housing benefit table
+    otherwise; on its own table they carry the names of the first state."""
+    (table,) = tables_of(standin, stage, standin.release("N", "r8"))
+    assert table.name == gettsim_stages.STAGES[stage].table
+    assert table.columns == columns_of(read_columns(stage))
+    assert [row[1:] for row in table.rows] == standin.rows(stage, "r8", read_columns(stage))
+
+
+def test_the_operation_reads_a_release_of_another_engine_version(standin):
+    """The identity is read as ``state_release`` reads it; ``open`` still refuses it."""
+    (expected,) = tables_of(standin, CHILD_BENEFIT, standin.release("N", "r0"))
+    other, otherwise = standin.release("N", "r0"), standin.release("N", "r0")
+    other["references"][3]["value"] = "gettsim-adapter 0, Python 2.7"
+    otherwise["references"][3] = {"kind": "tariff", "value": "x"}
+    for release, message in ((other, "names the engine_version"), (otherwise, "exactly one reference")):
+        assert tables_of(standin, CHILD_BENEFIT, release) == (expected,)
+        with pytest.raises(Rejection) as raised:
+            opened_ids(standin, CHILD_BENEFIT, release)
+        assert raised.value.code == "unknown_reference" and message in raised.value.message
+
+
+def test_the_operation_reads_no_environment_and_starts_no_worker(standin, tmp_path, monkeypatch, scratch):
+    """Without the pinned environment the operation gives the table of a subset state; ``open``
+    ends with a usage error."""
+    release, enabled = standin.release("N", "ready"), [element(split_up(standin, CHILD_BENEFIT, "parts"), FORMULA)]
+    monkeypatch.setenv(gettsim_adapter.ENVIRONMENT_VARIABLE, str(tmp_path / "no-environment"))
+    monkeypatch.setattr(gettsim_adapter, "_compute", lambda *arguments: pytest.fail("a worker is started"))
+    (table,) = tables_of(standin, CHILD_BENEFIT, release, enabled)
+    assert [row[1:] for row in table.rows] == standin.rows(CHILD_BENEFIT, "ready", read_columns(CHILD_BENEFIT))
+    with pytest.raises(UsageError, match="no readable descriptor"):
+        opened_ids(standin, CHILD_BENEFIT, release, enabled)
+    assert list(scratch.iterdir()) == []
+
+
+REFUSALS = {
+    "foreign revision, checked first": "unsupported_realisation",
+    "revision that is no commit": "invalid_manifest",
+    "element with a revision": "invalid_manifest",
+    "elements of two revisions": "invalid_manifest",
+    "element of another source": "unsupported_realisation",
+    "faulty element": "invalid_manifest",
+    "unknown commit": "unknown_reference",
+    "no clone": "unknown_reference",
+    "no table": "unknown_reference",
+}
+
+
+@pytest.mark.parametrize("case", REFUSALS)
+def test_the_operation_refuses_what_open_refuses(standin, tmp_path, monkeypatch, scratch, case):
+    """The same rejection, before anything is read or restored."""
+    release, enabled, repositories, stage = standin.release("N", "ready"), [], standin.repositories, CHILD_BENEFIT
+    parts = split_up(standin, CHILD_BENEFIT, "parts")
+    if case == "foreign revision, checked first":
+        enabled = [{"id": "x", "realisation": {"type": "revision", "source": "toy_folders", "revision": "x"}}]
+        del release["references"][2]  # no input data: neither reader takes the identity
+        repositories = tmp_path / "nowhere"
+    elif case == "revision that is no commit":
+        enabled = enabled_changes(standin, "r1", "r2", "r3")
+        enabled[1]["realisation"]["revision"] = "0123456789abcdef0123456789abcdef01234567"
+    elif case == "element with a revision":
+        enabled = [parts[0], *enabled_changes(standin, "r1")]
+    elif case == "elements of two revisions":
+        enabled = [parts[0], split_up(standin, CHILD_BENEFIT, "r3")[0]]
+    elif case == "element of another source":
+        enabled = [parts[0], json.loads(json.dumps(parts[1]))]
+        enabled[1]["realisation"]["source"] = "toy_folders"
+    elif case == "faulty element":
+        enabled = [json.loads(json.dumps(parts[0]))]
+        enabled[0]["realisation"]["path"] = "gettsim/standin.py"
+    elif case == "unknown commit":
+        for reference in release["references"][:3]:
+            reference["value"] = f"git:{gettsim_adapter.REPOSITORY_URL}@{'0' * 40}"
+    elif case == "no clone":
+        repositories = tmp_path / "nowhere"
+    else:
+        monkeypatch.setattr(gettsim_stages, "TABLE_RENAMES",
+                            (gettsim_stages.Rename(standin.revisions["r0"], "test_dfs_wg.csv", "absent.csv"),))
+        stage = HOUSING
+    rejections = []
+    for call in ("open", "model_point_tables"):
+        adapter = gettsim_adapter.GettsimAdapter()
+        with pytest.raises(Rejection) as raised:
+            if call == "open":
+                with adapter.open(stage, release, enabled, None, repositories):
+                    pass
+            else:
+                adapter.model_point_tables(stage, release, enabled, None, repositories)
+        rejections.append((raised.value.code, raised.value.message, raised.value.change_ids))
+    assert rejections[0] == rejections[1] and rejections[0][0] == REFUSALS[case]
+    assert list(scratch.iterdir()) == []
+
+
+def test_a_table_the_operation_cannot_give_raises(standin, monkeypatch, scratch):
+    """Elements that leave no table, and a revision state that cannot be restored."""
+    deleted = element(split_up(standin, HOUSING, "moved"), table_path("test_dfs_wg.csv"))
+    with pytest.raises(RuntimeError, match="leave no table of the stage gettsim_wg"):
+        tables_of(standin, HOUSING, standin.release("N", "r0"), [deleted])
+    monkeypatch.setattr(gettsim_stages, "TABLE_RENAMES", ())  # r6 has the housing benefit table under its new name
+    with pytest.raises(RuntimeError, match="lacks the table gettsim/tests/test_data/test_dfs_wg.csv"):
+        tables_of(standin, HOUSING, standin.release("N", "r0"), enabled_changes(standin, "r6"))
+    assert list(scratch.iterdir()) == []
+
+
+def table_bytes(*lines: str) -> bytes:
+    return "".join(lines).encode("utf-8")
+
+
+def test_the_table_is_read_as_the_worker_reads_it(tmp_path):
+    """The header is the first row; an empty line and a line of blanks are skipped; the fields are
+    read by the positions of the columns the worker reads, a field a row lacks is the empty text,
+    and a surplus field is not read. Columns of expected values, columns without a name, and the
+    second column of a name are not given. A value is the text that stands in the table."""
+    declared = gettsim_stages.STAGES[CHILD_BENEFIT]
+    content = table_bytes(
+        "\ufeffexpected,jahr,in_ausbildung,p_id,,hh_id,tu_id,alter,arbeitsstunden_w,bruttolohn_m,hh_id\n",
+        '"999,5",2010,False,1,x,1,11,2.0,1.5,"3",7\n',
+        "\n",
+        " \t \n",
+        '999,2010.0,FALSE,2,,1,11,,0,3000.25,7\r\n',
+        "999,2011,TRUE,3\n",
+        "999,2011,TRUE,4,,2,21,10,40,0,7,surplus,fields\n")
+    table = gettsim_adapter.model_point_table(declared, content)
+    names = ["jahr", "in_ausbildung", "p_id", "hh_id", "tu_id", "alter", "arbeitsstunden_w", "bruttolohn_m"]
+    assert table.name == "kindergeld" and table.columns == columns_of(names)
+    assert [column.kind for column in table.columns] == ["key", "number", "category", "key", "key", "key", "number",
+                                                         "number", "number"]
+    assert table.rows == (
+        ("kindergeld/1/2010", "2010", "False", "1", "1", "11", "2.0", "1.5", "3"),
+        ("kindergeld/2/2010", "2010.0", "FALSE", "2", "1", "11", "", "0", "3000.25"),
+        ("kindergeld/3/2011", "2011", "TRUE", "3", "", "", "", "", ""),
+        ("kindergeld/4/2011", "2011", "TRUE", "4", "2", "21", "10", "40", "0"))
+    # The worker reads the same rows, and its ids are the ids of the table.
+    path = tmp_path / declared.file
+    path.write_bytes(content)
+    read, _ = gettsim_worker.read_table(str(path), {
+        "inputs": [[name, name] for name in declared.inputs], "person": "p_id", "year": "jahr", "month": None})
+    assert ["kindergeld/%d/%d" % (gettsim_worker.whole(person, "person"), gettsim_worker.whole(year, "year"))
+            for person, year in zip(read["p_id"].tolist(), read["jahr"].tolist())] == [row[0] for row in table.rows]
+    assert read["hh_id"].tolist()[0] == 1  # the first column of that name, as in the table
+    # A name of the first state is looked up under the name the header has.
+    renamed = gettsim_adapter.model_point_table(declared, content.replace(b",alter,", b",alter_neu,"),
+                                                lambda name: "alter_neu" if name == "alter" else name)
+    assert renamed == table
+
+
+@pytest.mark.parametrize("person, year", [
+    (" 2", "2010"), ("+2", "2010"), ("2.", "2010"), ("NA", "2010"), ("", "2010"), ("1.5", "2010"), ("TRUE", "2010"),
+    ("1e400", "2010"), ("2", "2010 "), ("2", "2010.5"), ("2", ""), ("2", "nan")])
+def test_a_person_or_a_year_that_is_no_whole_number_is_refused(person, year):
+    declared = gettsim_stages.STAGES[CHILD_BENEFIT]
+    content = table_bytes(",".join(declared.read) + "\n",
+                          ",".join({"p_id": person, "jahr": year}.get(name, "1") for name in declared.read) + "\n")
+    what, text = ("person", person) if person != "2" else ("year", year)
+    with pytest.raises(RuntimeError, match=re.escape(f"holds the {what} {text!r} in line 2, which is no whole number")):
+        gettsim_adapter.model_point_table(declared, content)
+
+
+def test_a_table_without_a_read_column_or_not_in_utf8_is_refused():
+    declared = gettsim_stages.STAGES[CHILD_BENEFIT]
+    header = [name for name in declared.read if name != "alter"]
+    with pytest.raises(RuntimeError, match="lacks the column alter"):
+        gettsim_adapter.model_point_table(declared, table_bytes(",".join(header) + "\n"))
+    with pytest.raises(RuntimeError, match="lacks the column"):  # the header is the first line, also an empty one
+        gettsim_adapter.model_point_table(declared, table_bytes("\n", ",".join(declared.read) + "\n"))
+    with pytest.raises(RuntimeError, match="is not UTF-8"):
+        gettsim_adapter.model_point_table(declared, (",".join(declared.read) + "\n").encode("utf-8") + b"\xff\n")
+
+
+def test_the_kinds_of_the_columns():
+    """Keys name a row, a household and a tax unit; categories are ten truth values and the rent
+    level; every other column the worker reads is a number; no column is a date."""
+    kinds = gettsim_stages.COLUMN_KINDS
+    assert {name for name, kind in kinds.items() if kind == "key"} == {"model_point_id", "p_id", "hh_id", "tu_id"}
+    assert {name for name, kind in kinds.items() if kind == "category"} == {
+        "alleinerziehend", "bewohnt_eigentum_hh", "hat_kinder", "in_ausbildung", "kind", "kindergeld_anspruch",
+        "prv_krankenv", "rentner", "selbstständig", "wohnort_ost", "mietstufe"}
+    assert set(kinds.values()) == {"key", "category"}
+    read = {name for stage in gettsim_stages.STAGES.values() for name in stage.read}
+    assert set(kinds) - read == {"model_point_id"}
+    for name in ("jahr", "monat", "behinderungsgrad", "alter", "geburtsjahr", "vermögen_hh"):
+        assert gettsim_stages.column_kind(name) == "number" and name in read
+
+
+def folder_bytes(folder: Path) -> dict[str, bytes]:
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(folder.rglob("*"))
+            if path.is_file()}
+
+
+def compared(deltarecon, standin, folder: Path, stage: str, left: str, right: str) -> Path:
+    """Run the states ``left`` and ``right`` of ``stage``, each on its own table, and compare them;
+    the path of the compare record."""
+    sides = []
+    for side, name in (("left", left), ("right", right)):
+        record = recorded(deltarecon, folder / side, stage, standin.revisions[name])
+        sides.append((artifact_reference(folder, folder / side / "response.json"), artifact_reference(folder, record)))
+    request = folder / "compare.request.json"
+    document = compare_request_document(stage, f"{left}-{right}", *sides, {"per_quantity": {}})
+    request.write_bytes(document_bytes(document))
+    deltarecon("compare", request)
+    assert stored(folder / "compare.result.json")["outcome"] == "compared"
+    return folder / "compare.run-record.json"
+
+
+def test_model_points_and_breakdown_through_deltarecon(standin, deltarecon, tmp_path, monkeypatch):
+    """``model-points`` on a recorded run and ``breakdown`` on a comparison of two runs end with
+    exit status 0 and write the same bytes twice, and once more without the pinned environment.
+    ``r3`` changes the first row of the child benefit table and adds a row."""
+    record = compared(deltarecon, standin, tmp_path / "compared", CHILD_BENEFIT, "r2", "r3")
+    run = tmp_path / "compared" / "left" / "run-record.json"
+    written = []
+    for call in ("first", "second", "no-environment"):
+        if call == "no-environment":
+            monkeypatch.setenv(gettsim_adapter.ENVIRONMENT_VARIABLE, str(tmp_path / "no-environment"))
+        (tmp_path / call).mkdir()
+        assert deltarecon("model-points", run, "--output", tmp_path / call / "points") == 0
+        assert deltarecon("breakdown", record, "--output", tmp_path / call / "breakdown.json") == 0
+        written.append(folder_bytes(tmp_path / call))
+    assert written[0] == written[1] == written[2]
+    assert sorted(written[0]) == ["breakdown.json", "points/kindergeld.csv", "points/model-points.json"]
+    names = read_columns(CHILD_BENEFIT)
+    assert written[0]["points/kindergeld.csv"].decode("utf-8").splitlines() == [
+        ",".join(["model_point_id", *names]),
+        *(",".join([f"kindergeld/{row[2]}/{row[-1]}", *row]) for row in standin.rows(CHILD_BENEFIT, "r2", names))]
+    (described,) = stored(tmp_path / "first" / "points" / "model-points.json")["tables"]
+    assert described["columns"] == [{"name": column.name, "kind": column.kind} for column in columns_of(names)]
+    result = stored(tmp_path / "first" / "breakdown.json")
+    assert result["compared"] == 6 and result["added"]["count"] == 1 and result["removed"]["count"] == 0
+    assert [(group["quantities"], group["deviating"]) for group in result["groups"]] == [
+        (["kindergeld_m_tu_basis"], 3)]  # the household of the changed row
+    assert result["differing"] == [{"table": "kindergeld", "attribute": "alter", "points": 1}]
+
+
+def test_a_breakdown_compares_a_renamed_column_across_the_two_sides(standin, deltarecon, tmp_path):
+    """``r4`` renames the rent column in the code and the tables and moves no value: no attribute
+    is held by one side alone."""
+    record = compared(deltarecon, standin, tmp_path / "compared", RENT, "r3", "r4")
+    assert deltarecon("breakdown", record, "--output", tmp_path / "breakdown.json") == 0
+    result = stored(tmp_path / "breakdown.json")
+    assert (result["compared"], result["groups"], result["differing"]) == (6, [], [])
+
+
+def test_a_table_the_operation_cannot_give_ends_the_command(standin, deltarecon, tmp_path, monkeypatch, capsys):
+    """The stage reads a column the table lacks: both commands end with exit status 2 and write
+    nothing."""
+    record = recorded(deltarecon, tmp_path / "run", CHILD_BENEFIT, standin.revisions["r0"])
+    assert deltarecon("regression", record, "--revision", standin.revisions["r1"], "--output",
+                      tmp_path / "regression") == 1
+    declared = gettsim_stages.STAGES[CHILD_BENEFIT]
+    monkeypatch.setitem(gettsim_stages.STAGES, CHILD_BENEFIT, replace(declared, inputs=(*declared.inputs, "absent")))
+    capsys.readouterr()
+    assert deltarecon("model-points", record, "--output", tmp_path / "points") == 2
+    assert capsys.readouterr().err == (
+        "error: the engine cannot give the model point tables of the run run-run: RuntimeError: the table of the "
+        "stage gettsim_kindergeld lacks the column absent\n")
+    assert deltarecon("breakdown", tmp_path / "regression" / "compare.run-record.json", "--output",
+                      tmp_path / "breakdown.json") == 2
+    assert "lacks the column absent" in capsys.readouterr().err
+    assert not (tmp_path / "points").exists() and not (tmp_path / "breakdown.json").exists()
+
+
+def test_a_table_that_holds_a_model_point_twice_is_refused(standin, deltarecon, tmp_path, capsys):
+    """A run of a subset without the repeated pair of person and year succeeds. The operation
+    gives the table as it stands; DeltaRecon refuses it and writes nothing."""
+    record = recorded(deltarecon, tmp_path / "subset", CHILD_BENEFIT, "repeated", "--subset", "kindergeld/5/2011")
+    response = stored(tmp_path / "subset" / "response.json")
+    assert response["outcome"] == "succeeded"
+    (table,) = tables_of(standin, CHILD_BENEFIT, response["release"])
+    assert [row[0] for row in table.rows].count("kindergeld/1/2010") == 2
+    capsys.readouterr()
+    assert deltarecon("model-points", record, "--output", tmp_path / "points") == 2
+    assert "holds the model point kindergeld/1/2010 twice" in capsys.readouterr().err
+    assert not (tmp_path / "points").exists()
+
+
 # --- release identities ----------------------------------------------------------------------
 
 
@@ -965,6 +1360,7 @@ def test_the_declarations_of_the_adapter():
     adapter = gettsim_adapter.GettsimAdapter
     assert adapter.realisations == frozenset({"revision", "revision_element"})
     assert callable(adapter.revision_files)
+    assert callable(adapter.model_point_tables)
     assert adapter.determines == frozenset({"code_state", "parameter_set", "input_data"})
     assert adapter.holdable == {"input_data": frozenset({"data"})}
     assert list(adapter.stages) == STAGES
@@ -1033,6 +1429,19 @@ def test_the_domain_text_holds_what_the_stage_lists_hold(real_renames):
         assert f"| `{rename.revision}` | `{rename.old}` | `{rename.new}` |" in head
     for unit in set(gettsim_stages.UNITS.values()):
         assert f"| `{unit}` |" in head
+
+
+def test_the_domain_text_holds_the_kinds_of_the_columns():
+    """``DOMAIN.md`` names the key and the category columns of a model point table as the stage
+    lists declare them, and every other column a number."""
+    text = (CORE / "DOMAIN.md").read_text("utf-8")
+    section = text.split("\n## Model point tables\n", 1)[1].split("\n## ", 1)[0]
+    rows = dict(re.findall(r"^\| `(key|category|number)` \| (.+) \|$", section, flags=re.MULTILINE))
+    assert sorted(rows) == ["category", "key", "number"]
+    for kind in ("key", "category"):
+        assert re.findall(r"`([^`]+)`", rows[kind]) == [
+            name for name, declared in gettsim_stages.COLUMN_KINDS.items() if declared == kind], kind
+    assert rows["number"].startswith("every other column")
 
 
 def imported_modules(path: Path) -> set[str]:

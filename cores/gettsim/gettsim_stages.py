@@ -28,6 +28,9 @@ Per stage:
 - ``month``: the column that splits the rows of a year into groups of their own, or ``None``.
 - ``calls``: ``per_target`` computes one quantity per call of the core, ``all_targets`` all in one.
 
+``COLUMN_KINDS`` holds the kind of each column of a model point table that is a key or a
+category, by its name at the first state; every other column is a number.
+
 ``DOMAIN.md`` beside this module describes the stages for a reader; a test holds the two together.
 This module uses the standard library alone and imports nothing.
 """
@@ -95,6 +98,25 @@ UNITS = {
     "zu_verst_eink_kinderfreib_tu": EUR_YEAR,
 }
 
+# The first column of a model point table: the id of the model point.
+MODEL_POINT_ID = "model_point_id"
+KEY, CATEGORY, NUMBER = "key", "category", "number"
+# The kind of a column of a model point table, by its name at the first state, as the maintainer
+# confirmed them on 2026-12-18: the id, the person, the household and the tax unit are keys; ten
+# truth values and the rent level are categories. Every other column the worker reads is a
+# number, the year, the month and the degree of disability among them. No column is a date.
+COLUMN_KINDS = {
+    MODEL_POINT_ID: KEY, "p_id": KEY, "hh_id": KEY, "tu_id": KEY,
+    "alleinerziehend": CATEGORY, "bewohnt_eigentum_hh": CATEGORY, "hat_kinder": CATEGORY, "in_ausbildung": CATEGORY,
+    "kind": CATEGORY, "kindergeld_anspruch": CATEGORY, "prv_krankenv": CATEGORY, "rentner": CATEGORY,
+    "selbstständig": CATEGORY, "wohnort_ost": CATEGORY, "mietstufe": CATEGORY,
+}
+
+
+def column_kind(name: str) -> str:
+    """The kind of the column ``name``, a name of the first state, in a model point table."""
+    return COLUMN_KINDS.get(name, NUMBER)
+
 
 @dataclass(frozen=True)
 class GroupSum:
@@ -132,6 +154,12 @@ class Stage:
     def quantities(self) -> list[tuple[str, str]]:
         """Name and unit of each quantity, in the order of the stage."""
         return [(name, UNITS[name]) for name in self.targets]
+
+    @property
+    def read(self) -> tuple[str, ...]:
+        """The columns the worker reads from the table, each once: the inputs, the person, the
+        year, and the month where the stage has one."""
+        return tuple(dict.fromkeys([*self.inputs, PERSON, YEAR, *([self.month] if self.month else [])]))
 
 
 @dataclass(frozen=True)

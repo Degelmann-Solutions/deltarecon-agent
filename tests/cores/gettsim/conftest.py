@@ -44,7 +44,9 @@ supplement ``extra_old.py``, and ``parts`` raises the rate (parameter), doubles 
 sets the offset (two hunks of code), adds the supplement ``extra_new.py`` and deletes the old one
 (two modules), changes and extends the child benefit table (data), makes ``standin.py``
 executable (its mode alone) and writes documentation and a test (no class); each element moves a
-value of its own. ``moved`` renames the housing benefit table and raises a rent in it.
+value of its own. ``moved`` renames the housing benefit table and raises a rent in it. The branch
+``repeated`` holds person 1 of 2010 twice in the child benefit table, so the stand-in fails the
+model points of 2010 there.
 """
 from __future__ import annotations
 
@@ -223,6 +225,7 @@ class Spec:
     extras: tuple[tuple[str, int], ...] = ()      # the modules extra_<name>.py and their AMOUNT
     housing: int = 0                              # 1: a rent of the housing benefit table is raised
     executable: bool = False                      # the module standin.py is executable
+    repeated: bool = False                        # the child benefit table holds its first row twice
 
     def name(self, name: str) -> str:
         for old, new in self.renames:
@@ -251,6 +254,7 @@ SPECS = {
     "parts": Spec(rate=3, factor=2, offset=OFFSET, variant=1, extras=(("new", NEW_AMOUNT),), documented=True,
                   executable=True),
     "moved": Spec(files=(HOUSING_TABLE,), housing=1),
+    "repeated": Spec(repeated=True),
 }
 MAIN_LINE = ("r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8")
 MESSAGES = {
@@ -262,6 +266,7 @@ MESSAGES = {
     "broken_value": "Break person 3", "ready": "Add the old supplement",
     "parts": "Raise the rate and the factor, set the offset, replace the supplement, extend the child benefit table",
     "moved": "Rename the housing benefit table and raise a rent",
+    "repeated": "Repeat the first person of 2010 in the child benefit table",
 }
 
 
@@ -269,6 +274,7 @@ def table_rows(stage: gettsim_stages.Stage, spec: Spec) -> list[dict]:
     """The rows of the generated table of ``stage`` at the state ``spec``, by names of the first state."""
     variant = spec.variant
     layout = list(ROWS) + ([EXTENSION] if variant and stage.table == "kindergeld" else [])
+    layout += [ROWS[0]] if spec.repeated and stage.table == "kindergeld" else []
     rows = []
     for index, (person, household, unit, year, month) in enumerate(layout):
         row = {"p_id": person, "hh_id": household, "tu_id": unit, "jahr": year}
@@ -389,6 +395,12 @@ class Standin:
         """The table of the stage at the state ``name``, as its CSV text."""
         return table_text(gettsim_stages.STAGES[stage_id], SPECS[name])
 
+    def rows(self, stage_id: str, name: str, columns) -> list[tuple[str, ...]]:
+        """The values of ``columns``, names of the first state, in each row of the table of the stage
+        at the state ``name``, as the text the table writes."""
+        return [tuple(str(row[column]) for column in columns)
+                for row in table_rows(gettsim_stages.STAGES[stage_id], SPECS[name])]
+
     def expected(self, stage_id: str, code: str | Spec, data: str | Spec | None = None) -> dict[str, list[float]]:
         """The values of every model point of the stage: the state ``code`` on the table of ``data``,
         each a named state or a ``Spec``."""
@@ -444,7 +456,7 @@ def build(root: Path) -> Standin:
     for name in ("broken_year", "broken_policy", "broken_value"):
         git(clone, "checkout", "--quiet", "-b", name, revisions["r0"])
         commit(name)
-    for branch, names in (("parts", ("ready", "parts")), ("moved", ("moved",))):
+    for branch, names in (("parts", ("ready", "parts")), ("moved", ("moved",)), ("repeated", ("repeated",))):
         git(clone, "checkout", "--quiet", "-b", branch, revisions["r0"])
         for name in names:
             commit(name)

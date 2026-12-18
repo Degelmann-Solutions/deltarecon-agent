@@ -38,11 +38,11 @@ A release is named by four references without an artifact:
 A missing or a surplus reference, two state commits, another repository, a hash that is no
 commit of the clone, a commit without the package or without the table of the stage, a commit
 whose files the clone does not hold, and an ``engine_version`` other than the present one are
-rejected with ``unknown_reference``. ``history``, ``input_revision`` and ``state_release`` read
-less of a recorded identity: ``history`` the two references of the state commit, the other two
-the reference of the input data as well. They neither read nor check any other reference, so
-they take an identity that names another ``engine_version``, none, or a kind this adapter does
-not record.
+rejected with ``unknown_reference``. ``history``, ``input_revision``, ``state_release`` and
+``model_point_tables`` read less of a recorded identity: ``history`` the two references of the
+state commit, the other three the reference of the input data as well. They neither read nor
+check any other reference, so they take an identity that names another ``engine_version``, none,
+or a kind this adapter does not record.
 
 The clone is ``<repositories>/gettsim``; without ``--repositories`` the folder is
 ``repositories/`` of this repository. ``fetch.py`` creates it as a clipped clone: it ends at the
@@ -68,7 +68,7 @@ word in the files of the class ``code``; a column read from the table stands in 
 that table; the table file is among the files present. Code and table are judged each for
 itself, so they may use different names, and the adapter bridges no half of a rename: code that
 holds both names is passed the name of the release, and what the core then raises fails the
-model points. The export always carries the names of the first state.
+model points. The export and the model point tables always carry the names of the first state.
 
 Running a state
 ---------------
@@ -126,6 +126,40 @@ does; a commit without a first parent, a name the clone lacks, and a tree with a
 not a regular one or whose content the clone does not hold are rejected with
 ``unknown_reference``.
 
+Model point tables
+------------------
+``model_point_tables`` gives one table, named as the stage's table without ``test_dfs_`` and
+``.csv`` (``kindergeld``): the table of the state ``open`` restores for the same arguments, the
+one the worker reads. That is the table of the input-data commit, of the last enabled revision,
+or of the held input-data commit, with the contents of the enabled elements laid over it as
+``open`` lays them, through the same function; the package of the state commit is read only
+when elements are enabled. The identity is read as ``state_release`` reads it. The operation
+reads no pinned environment, starts no worker and writes nothing. It refuses what ``open``
+refuses, with the same rejections in the same order, except what it does not read: a missing
+environment, and an identity that names another ``engine_version``, none, or a kind this adapter
+does not record (see "Release identity"). In that order it refuses a revision of another source
+first, then an identity it cannot read, the clone, the two commits and their files, and the
+enabled changes. A revision state that cannot be restored and elements that leave no table raise
+``RuntimeError``, as they end a run with an error.
+
+The table is read as the worker reads it, with the ``csv`` module from the bytes of the state,
+decoded as UTF-8 with an optional byte order mark: the first row is the header; an empty line and
+a line of blanks and tabs are skipped; the fields of a row are read by the positions of the
+columns the worker reads, a field a row lacks is the empty text, and a surplus field is not read.
+The first column is ``model_point_id``, the id ``<table>/<person>/<year>`` composed as the worker
+composes it. The further columns are those the worker reads, in the order of the table: the
+person, the year, the month where the stage has one, and the inputs of the stage list; a name the
+header holds twice is read from its first column, and no other column is given. Each column
+carries its name of the first state and the kind ``gettsim_stages.column_kind`` gives that name.
+A value is the text that stands in the table; no value is taken for a placeholder. The table
+holds every row, also the rows of model points a run leaves out.
+
+The person and the year are read under the reader grammar of the number format of DeltaRecon,
+as the whole numbers pandas and the worker make of them: ``1.0`` is 1. A person or a year that
+is no whole number under that grammar, a header that lacks a column the worker reads, and a
+table that is not UTF-8 raise ``RuntimeError``. A table that holds an id twice is given as it
+stands; DeltaRecon refuses it.
+
 History
 -------
 The revision of a release identity is its state commit. The history between two identities is
@@ -160,8 +194,8 @@ from pathlib import Path
 
 from degelmann.deltarecon.elements import REVISION_ELEMENT, subset_contents
 from degelmann.deltarecon.protocol import (SCRATCH_PREFIX, ChangedFile, DomainReference, History,
-                                           ModelPointFailure, Rejection, Revision, RevisionFiles, StageDeclaration,
-                                           UsageError)
+                                           ModelPointFailure, ModelPointTable, Rejection, Revision, RevisionFiles,
+                                           StageDeclaration, TableColumn, UsageError)
 
 import gettsim_stages as declared
 
@@ -187,6 +221,10 @@ DESCRIPTOR = "environment.json"
 WORKER = Path(__file__).resolve().parent / "gettsim_worker.py"
 FETCH_HINT = "uv run python cores/gettsim/fetch.py"
 BUILD_HINT = "uv run python cores/gettsim/build_environment.py"
+# The reader grammar of the number format of DeltaRecon: a person and a year of a model point
+# table are read under it.
+READER_NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?")
+BLANKS = " \t"  # a line of these alone is skipped, as pandas skips it
 
 
 # --- the clone -----------------------------------------------------------------------------
@@ -484,6 +522,16 @@ def _present(release: dict, engine_version: str) -> tuple[str, str]:
     return _recorded(release)
 
 
+def _refuse_foreign(enabled: list[dict]) -> None:
+    """A revision of another history source is a change this adapter cannot realise; it is refused
+    before anything else is read."""
+    foreign = [change["id"] for change in enabled
+               if change["realisation"]["type"] == "revision" and change["realisation"]["source"] != SOURCE]
+    if foreign:
+        raise Rejection("unsupported_realisation", f"The change {foreign[0]} is a revision of another history "
+                        f"source than {SOURCE}, which the GETTSIM adapter cannot realise.", change_ids=foreign)
+
+
 # --- a state ---------------------------------------------------------------------------------
 
 
@@ -588,15 +636,24 @@ def _subset(stage: declared.Stage, state: State, package: dict[str, bytes], tabl
     return named, package, inputs[table_path]
 
 
+def _contents(git_dir: Path, stage: declared.Stage, state: State, changed: dict[str, bytes | None] | None,
+              package: bool = True) -> tuple[State, dict[str, bytes], bytes]:
+    """The state with the contents ``changed`` laid over it (see ``_subset``): its names, the
+    contents of its package, and its table, the one the worker reads. Without ``package`` and
+    without a changed content the package is not read and is given empty."""
+    paths = sorted(state.package) if package or changed else []
+    contents = _blobs(git_dir, [state.package[path] for path in paths] + [state.table])
+    files, table = dict(zip(paths, contents)), contents[-1]
+    if changed:
+        state, files, table = _subset(stage, state, files, table, changed)
+    return state, files, table
+
+
 def _compute(git_dir: Path, stage: declared.Stage, state: State, environment: Environment,
              scratch: Path, changed: dict[str, bytes | None] | None = None) -> dict:
     """Restore the state into ``scratch``, with the contents ``changed`` laid over it (see
     ``_subset``), run the worker there, and return its result."""
-    paths = sorted(state.package)
-    contents = _blobs(git_dir, [state.package[path] for path in paths] + [state.table])
-    package, table = dict(zip(paths, contents)), contents[-1]
-    if changed:
-        state, package, table = _subset(stage, state, package, table, changed)
+    state, package, table = _contents(git_dir, stage, state, changed)
     for path, content in sorted(package.items()):
         file = (scratch / "state").joinpath(*path.split("/"))
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -623,6 +680,54 @@ def _compute(git_dir: Path, stage: declared.Stage, state: State, environment: En
     if "error" in result:
         raise RuntimeError(f"the worker cannot compute the state: {result['error']}")
     return result
+
+
+# --- the model point table -------------------------------------------------------------------
+
+
+def _whole(text: str, what: str, stage: declared.Stage, line: int) -> int:
+    """The whole number ``text`` writes under the reader grammar of the number format, as pandas
+    and the worker read it: ``1.0`` is 1."""
+    value = float(text) if READER_NUMBER.fullmatch(text) else None
+    if value is None or not value.is_integer():
+        raise RuntimeError(f"the table of the stage {stage.id} holds the {what} {text[:40]!r} in line {line}, which "
+                           "is no whole number of the number format")
+    return int(value)
+
+
+def model_point_table(stage: declared.Stage, content: bytes, at_data=None) -> ModelPointTable:
+    """The model point table of ``stage`` from the bytes of its table, read as the worker reads it.
+
+    ``at_data`` gives the name in the header for a name of the first state; without it the header
+    holds the names of the first state. The header is the first row; an empty line and a line of
+    blanks are skipped. The first column is the model point id ``<table>/<person>/<year>``. The
+    further columns are those the worker reads, in the order of the table, each under its name
+    of the first state with the kind ``gettsim_stages.column_kind`` gives; a name the header holds
+    twice names its first column. A value is the text that stands in the table, the empty text for
+    a field a row lacks. Raises ``RuntimeError`` for a table that is not UTF-8, a header without a
+    column the worker reads, and a person or a year that is no whole number of the number format."""
+    at_data = at_data or (lambda name: name)
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise RuntimeError(f"the table of the stage {stage.id} is not UTF-8: {error}") from None
+    reader = csv.reader(io.StringIO(text, newline=""))
+    header = next(reader, [])
+    absent = [at_data(name) for name in stage.read if at_data(name) not in header]
+    if absent:
+        raise RuntimeError(f"the table of the stage {stage.id} lacks the column {absent[0]}")
+    position = {name: header.index(at_data(name)) for name in stage.read}
+    names = sorted(stage.read, key=position.__getitem__)
+    rows = []
+    for row in reader:
+        if not row or (len(row) == 1 and not row[0].strip(BLANKS)):
+            continue
+        values = {name: row[position[name]] if position[name] < len(row) else "" for name in names}
+        person, year = (_whole(values[name], what, stage, reader.line_num)
+                        for name, what in ((declared.PERSON, "person"), (declared.YEAR, "year")))
+        rows.append(("%s/%d/%d" % (stage.table, person, year), *(values[name] for name in names)))
+    columns = [TableColumn(name, declared.column_kind(name)) for name in (declared.MODEL_POINT_ID, *names)]
+    return ModelPointTable(stage.table, tuple(columns), tuple(rows))
 
 
 class GettsimSession:
@@ -763,16 +868,13 @@ class GettsimAdapter:
 
     # --- a release state -------------------------------------------------------------------
 
-    @contextmanager
-    def open(self, stage, release, enabled, manifest_dir, repositories, hold=frozenset()):
-        # A revision of another history source is a change this adapter cannot realise.
-        foreign = [change["id"] for change in enabled
-                   if change["realisation"]["type"] == "revision" and change["realisation"]["source"] != SOURCE]
-        if foreign:
-            raise Rejection("unsupported_realisation", f"The change {foreign[0]} is a revision of another history "
-                            f"source than {SOURCE}, which the GETTSIM adapter cannot realise.", change_ids=foreign)
-        environment = _environment()
-        revision, input_revision = _present(release, environment.engine_version)
+    def _state(self, stage, revision, input_revision, enabled, repositories, hold):
+        """The state of ``open`` and ``model_point_tables``, from the state commit and the
+        input-data commit of the release: the Git folder of the clone, the stage, the files of the
+        state, and the content of each file the enabled elements of one revision touch, empty
+        without an element. Raises the rejections that follow the identity, in the order of
+        ``open``, and a ``RuntimeError`` when the state after the last enabled revision cannot be
+        restored."""
         git_dir = _clone(repositories)
         declaration = declared.STAGES[stage]
         state = _locate(git_dir, declaration, revision, input_revision)
@@ -785,8 +887,7 @@ class GettsimAdapter:
                 return _blobs(git_dir, [state.table])[0] if path == table_path else None
             return _blobs(git_dir, [state.package[path]])[0] if path in state.package else None
 
-        # The content of each file the enabled elements of one revision touch; empty without an
-        # element. A set that mixes elements with revisions is refused here, before the revisions.
+        # A set that mixes elements with revisions is refused here, before the revisions.
         changed = subset_contents(enabled, SOURCE, lambda name: self.revision_files(stage, name, repositories),
                                   base_content)
         revisions = [change for change in enabled if change["realisation"]["type"] == "revision"]
@@ -801,7 +902,28 @@ class GettsimAdapter:
                 state = _locate(git_dir, declaration, last, input_revision if "input_data" in hold else last)
             except Rejection as rejection:  # the request is accepted; the state cannot be restored
                 raise RuntimeError(rejection.message) from None
+        return git_dir, declaration, state, changed
+
+    @contextmanager
+    def open(self, stage, release, enabled, manifest_dir, repositories, hold=frozenset()):
+        _refuse_foreign(enabled)
+        environment = _environment()
+        revision, input_revision = _present(release, environment.engine_version)
+        git_dir, declaration, state, changed = self._state(stage, revision, input_revision, enabled, repositories,
+                                                           hold)
         with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
             folder = Path(scratch)
             yield GettsimSession(declaration, _compute(git_dir, declaration, state, environment, folder, changed),
                                  folder)
+
+    def model_point_tables(self, stage, release, enabled, manifest_dir, repositories,
+                           hold=frozenset()) -> tuple[ModelPointTable, ...]:
+        """The model point table of the state ``open`` restores for the same arguments; see "Model
+        point tables". The identity is read as ``state_release`` reads it; no environment is read,
+        no worker is started, and nothing is written."""
+        _refuse_foreign(enabled)
+        revision, input_revision = _recorded(release)
+        git_dir, declaration, state, changed = self._state(stage, revision, input_revision, enabled, repositories,
+                                                           hold)
+        state, _, table = _contents(git_dir, declaration, state, changed, package=False)
+        return (model_point_table(declaration, table, state.at_data),)
