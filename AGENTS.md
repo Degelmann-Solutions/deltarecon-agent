@@ -1,5 +1,5 @@
 <!-- bmad:context -->
-<!-- Verified 2026-12-17 against 4662562. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
+<!-- Verified 2026-12-18 against 5c3d5a2. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
 
 ## deltarecon-agent
 
