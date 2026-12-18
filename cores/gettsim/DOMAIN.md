@@ -41,8 +41,9 @@ a pair of person and year more than once at 23 of the 36 states, from
 `dde93b22756f3fd8ac48507f0ca151ffa29f96ea` to `fbdb15830ab8ec1d055a47ddfb9e88909e09a891` on
 the first-parent line. It repeats one pair at the first 15 of these states and three pairs at
 the last 8. DeltaRecon fails a model point id that a release holds more than once, so a run of
-`gettsim_kindergeld` on the own table of such a state ends `failed` and writes no export. A run
-on the table of the first state is not affected, whatever state computes it: a walk that holds
+`gettsim_kindergeld` on the own table of such a state ends `failed` and writes no export, and
+DeltaRecon refuses the model point table of such a state (see "Model point tables"). A run on
+the table of the first state is not affected, whatever state computes it: a walk that holds
 `input_data` reads that table at every state.
 
 ## Time basis
@@ -167,7 +168,7 @@ class, so a subset keeps it as it was; the adapter runs no test of the core.
 ## Renamed names
 
 Inside the development stretch the core renames two columns and one table. The adapter
-translates them; the export keeps the names of the first state.
+translates them; the export and the model point tables keep the names of the first state.
 
 | From revision | Name at the first state | Name from that revision on | Where it occurs |
 |---|---|---|---|
@@ -191,6 +192,63 @@ names is passed the name of the release, and the model points fail on what the c
 A subset that deletes the table file without adding it under another name leaves the stage
 without a table, and the run ends with an error; one that adds the new file and keeps the old
 one reads the file of the release.
+
+## Model point tables
+
+DeltaRecon's commands `model-points` and `breakdown` read the model points of a state through the
+adapter. Per stage the adapter gives one table, named as the table of the stage without
+`test_dfs_` and `.csv`, for example `kindergeld`: the table of input that a run of the same state
+reads, as it stands in that state.
+
+- The first column is `model_point_id`, the id of the model point as a run names it (see
+  "Model point").
+- The further columns are the columns a run reads, in the order of the table: the person `p_id`,
+  the year `jahr`, the month `monat` in `gettsim_uhv`, and the input columns of the stage. Where
+  the header holds a name twice, the first of the two columns is given. Columns of expected
+  values, columns without a name and every other column are not given.
+- A column carries its name of the first state, also where the state calls it otherwise (see
+  "Renamed names"), so that a column of two states is compared under one name. A renamed table
+  file keeps the name of its stage.
+- The table holds every row, also the rows of model points a run leaves out of its selection.
+
+The kind of each column, as the maintainer confirmed them on 2026-12-18:
+
+| Kind | Columns |
+|---|---|
+| `key` | `model_point_id`, `p_id`, `hh_id`, `tu_id` |
+| `category` | `alleinerziehend`, `bewohnt_eigentum_hh`, `hat_kinder`, `in_ausbildung`, `kind`, `kindergeld_anspruch`, `prv_krankenv`, `rentner`, `selbstständig`, `wohnort_ost`, `mietstufe` |
+| `number` | every other column, `jahr`, `monat` and `behinderungsgrad` among them |
+
+A key names a row, a household or a tax unit; it is no attribute of a model point. Ten of the
+categories are truth values; `mietstufe` is a class of rent level, not an amount. No column is a
+date: a date of birth stands in the three numbers `geburtsjahr`, `geburtsmonat` and
+`geburtstag`.
+
+A value is the text that stands in the table. No value is taken for a placeholder of an absent
+value: an empty field is the missing value, and every other text is given as it stands. A truth
+value is written `TRUE` or `FALSE`, except in two rows of the table of `gettsim_wg`, which write
+`False` in `kind` and `alleinerziehend` at all 36 states of the development stretch: in
+`test_dfs_wg.csv` and, after the rename, in `test_dfs_wohngeld.csv`. The table gives both
+spellings, so a breakdown of `gettsim_wg` can list `FALSE` and `False` as two values of one
+truth value.
+
+The table is read as a run reads it: the first line is the header, an empty line and a line of
+blanks are skipped, the fields of a row are read by the positions of the columns, a field a row
+lacks is empty, and a surplus field is not read.
+
+A run reads the table with pandas, which also accepts spellings that the number format of
+DeltaRecon refuses, such as ` 2`, `+2`, `2.` and `NA`. The model point table gives the text, not
+what pandas makes of it, so a state whose table holds such a spelling can run while
+`model-points` and `breakdown` end with an error and write nothing: in `p_id` and `jahr` the
+adapter refuses it, because the id is formed from their whole numbers (`1.0` is 1); in a column
+of the kind `number` DeltaRecon refuses it. No table of the 36 states of the development stretch
+holds such a spelling.
+
+A table that holds a pair of person and year twice holds a model point id twice. The adapter
+gives it as it stands, and DeltaRecon refuses it: `model-points` and `breakdown` end with an
+error and write nothing. Both read succeeded runs only. On the own table of such a state a run
+succeeds only with a selection that leaves the repeated ids out, and its table is refused all the
+same.
 
 ## Environment
 

@@ -19,6 +19,14 @@ The acceptance of the adapter, by test:
 - two runs of one request write the same export, byte for byte:
   ``test_the_first_state_runs_and_is_replayed`` compares the export of the replay.
 
+The acceptance of the model point tables, by test:
+
+- ``model-points`` on the run of every stage at the first state writes 16 tables with 292 rows
+  in all, whose ids are those of the responses: ``test_the_model_points_of_the_first_state``;
+- ``breakdown`` on the comparison of every stage between the first and the last state ends with
+  exit status 0 and writes the same bytes twice; no attribute of a breakdown is pinned:
+  ``test_a_breakdown_of_each_comparison_to_the_last_state``.
+
 The acceptance of the elements of a revision, by test:
 
 - ``elements`` splits each revision of the development stretch for ``gettsim_wg``, or refuses
@@ -145,6 +153,18 @@ def first_runs(real_core, tmp_path_factory) -> Path:
     return folder
 
 
+@pytest.fixture(scope="session")
+def last_regressions(first_runs, tmp_path_factory) -> Path:
+    """The regression of the first run of every stage to the last state, in a folder of its own,
+    ``<folder>/<table>``, apart from the regressions a test makes; the folder."""
+    folder = tmp_path_factory.mktemp("gettsim-last-regressions")
+    for stage in STAGES:
+        table = gettsim_stages.STAGES[stage].table
+        assert command("regression", first_runs / table / "first" / "run-record.json", "--revision", LAST,
+                       "--output", folder / table) in (0, 1), stage
+    return folder
+
+
 @pytest.mark.parametrize("stage", STAGES)
 def test_the_first_state_runs_and_is_replayed(first_runs, stage):
     table = gettsim_stages.STAGES[stage].table
@@ -197,6 +217,43 @@ def test_the_last_state_runs_on_the_inputs_of_the_first_state(first_runs, stage)
         assert sorted(compared["deviating_model_points"]) == [f"kiz/{person}/2006" for person in (10, 11, 12, 8, 9)]
     else:
         assert status == 0 and compared["deviating_model_points"] == []
+
+
+def test_the_model_points_of_the_first_state(first_runs, tmp_path):
+    """``model-points`` on the run of every stage at the first state: one table per stage, its
+    first column the ids of the response, its further columns those the stage reads, each with
+    its declared kind. 292 rows and 257 further columns in all."""
+    rows = columns = 0
+    for stage in STAGES:
+        declared = gettsim_stages.STAGES[stage]
+        run, output = first_runs / declared.table / "first", tmp_path / declared.table
+        assert command("model-points", run / "run-record.json", "--output", output) == 0
+        (described,) = stored(output / "model-points.json")["tables"]
+        with open(output / described["data"]["path"], newline="", encoding="utf-8") as stream:
+            header, *lines = list(csv.reader(stream))
+        assert described["name"] == declared.table and described["data"]["path"] == f"{declared.table}.csv"
+        assert header == [column["name"] for column in described["columns"]]
+        assert header[0] == "model_point_id" and sorted(header[1:]) == sorted(declared.read)
+        assert [column["kind"] for column in described["columns"]] == [gettsim_stages.column_kind(name)
+                                                                       for name in header]
+        ids = [point["model_point_id"] for point in stored(run / "response.json")["model_points"]]
+        assert sorted(line[0] for line in lines) == sorted(ids) and len(lines) == MODEL_POINTS[declared.table]
+        rows, columns = rows + len(lines), columns + len(header) - 1
+    assert (rows, columns) == (292, 257)
+
+
+def test_a_breakdown_of_each_comparison_to_the_last_state(last_regressions, tmp_path):
+    """``breakdown`` on the comparison of every stage between the first and the last state, twice:
+    exit status 0 and the same bytes. What the breakdown says is not pinned."""
+    for stage in STAGES:
+        table = gettsim_stages.STAGES[stage].table
+        record = last_regressions / table / "compare.run-record.json"
+        written = []
+        for call in ("first", "second"):
+            output = tmp_path / f"{table}-{call}.breakdown.json"
+            assert command("breakdown", record, "--output", output) == 0, stage
+            written.append(output.read_bytes())
+        assert written[0] == written[1], stage
 
 
 @pytest.mark.parametrize("stage", ["gettsim_wg", "gettsim_kindergeld", "gettsim_alg2"])
