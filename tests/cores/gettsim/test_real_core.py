@@ -50,7 +50,10 @@ The acceptance of the elements of a revision, by test:
 The acceptance of the case list, by test:
 
 - the walk of ``gettsim_kiz`` over the development stretch, by the commands of the README, gives one
-  case, whose one contributing step is ``780bdae``: ``test_the_case_list_of_a_walk_over_the_stretch``.
+  case, whose one contributing step is ``780bdae``, and the walk result has the hash the committed
+  list names: ``test_the_case_list_of_a_walk_over_the_stretch``;
+- a clone made for the committed cases shows no state after the one its cases end at:
+  ``test_the_clones_of_the_committed_cases``.
 """
 from __future__ import annotations
 
@@ -75,6 +78,7 @@ from degelmann.deltarecon.protocol import ModelPointFailure, Rejection
 
 CORE = Path(gettsim_adapter.__file__).resolve().parent
 sys.path.insert(0, str(CORE.parents[1] / "cases"))
+import case_clones
 import case_list
 
 pytestmark = pytest.mark.real_core
@@ -82,6 +86,7 @@ pytestmark = pytest.mark.real_core
 ENGINE = ["--engine", "gettsim_adapter:GettsimAdapter", "--engine-path", str(CORE)]
 FIRST = "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
 LAST = "a915aaed9539b6090d61d357af70584210e50d57"
+COMMITTED_LIST = CORE.parents[1] / "cases" / "gettsim" / "development.json"
 STAGES = list(gettsim_stages.STAGES)
 # The last member is the start of the SHA-256 of cores/gettsim/environment/development.lock.
 ENGINE_VERSION = ("gettsim-adapter 1, Python 3.8.20, pandas 1.1.4, numpy 1.19.4, networkx 2.5, yaml 5.4.1, "
@@ -637,7 +642,8 @@ def test_the_stage_lists_are_those_of_the_first_state(real_core, stage):
 def test_the_case_list_of_a_walk_over_the_stretch(first_runs, tmp_path, monkeypatch):
     """The five values of ``gettsim_kiz`` that ``780bdae`` changes are one quantity in section 1, so they are
     one case, and one more over the merged sections. Nothing else changes a value of the stage: both have the
-    one contributing step. All 36 states run, so no boundary moves."""
+    one contributing step. All 36 states run, so no boundary moves. The committed list names the hash of the
+    same walk; it holds for the commit of DeltaRecon the list names, since a new contract writes other bytes."""
     walks, output = tmp_path / "walks", tmp_path / "list.json"
     folder, recorded = walks / "gettsim_kiz", first_runs / "kiz" / "first" / "run-record.json"
     assert command("regression", recorded, "--revision", LAST, "--label", "last", "--output", folder / "last") == 1
@@ -658,3 +664,28 @@ def test_the_case_list_of_a_walk_over_the_stretch(first_runs, tmp_path, monkeypa
         assert [revision[:7] for revision in step["revisions"]] == ["780bdae"]
         assert step["sum"] == entry["sum"] and step["absolute_sum"] == entry["absolute_sum"]
     assert [revision[:7] for revision in merged["not_shown"]] == TABLE_REVISIONS["gettsim_kiz"]
+    committed = stored(COMMITTED_LIST)
+    (walked,) = [entry for entry in committed["stages"] if entry["stage"] == "gettsim_kiz"]
+    if committed["deltarecon_commit"] == listed["deltarecon_commit"]:
+        assert stage["walk_result_sha256"] == walked["walk_result_sha256"]
+
+
+def test_the_clones_of_the_committed_cases(real_core, tmp_path, capsys):
+    """One clone per state at which a committed case ends. Git shows that state and no later one of the
+    stretch, nor one of the next stretch, although it may fetch what a clone lacks. A second call accepts
+    the clones."""
+    committed = stored(COMMITTED_LIST)
+    ends = {case["newer"]["state"]: case["newer"]["commit"] for case in (*committed["cases"], *committed["merged"])}
+    for word in ("made", "accepted"):
+        assert case_clones.main([str(COMMITTED_LIST), "--clones", str(tmp_path)]) == 0
+        assert capsys.readouterr().out.count(f"{word} {tmp_path}") == len(ends) > 0
+    states = [FIRST, *stretch(gettsim_adapter.GettsimAdapter(1))]
+    held_back = case_clones.cut_rule.load_rule(case_clones.cut_rule.RULE)["gettsim"]["measurement"]["last"]
+    for number, commit in ends.items():
+        def shown(state: str) -> bool:
+            done = subprocess.run(["git", "-C", str(tmp_path / "gettsim" / commit), "show", "--stat", state],
+                                  capture_output=True)
+            return done.returncode == 0
+
+        assert states[number] == commit and all(shown(state) for state in states[:number + 1])
+        assert not any(shown(state) for state in (*states[number + 1:], held_back))

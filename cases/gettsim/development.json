@@ -1,0 +1,571 @@
+{
+  "document": "case_list",
+  "core": "gettsim",
+  "repository": "https://github.com/ttsim-dev/gettsim",
+  "stretch": "development",
+  "first": {
+    "state": 0,
+    "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+  },
+  "last": {
+    "state": 35,
+    "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+  },
+  "target_length": 20,
+  "sections": [
+    [
+      1,
+      17
+    ],
+    [
+      18,
+      35
+    ]
+  ],
+  "cut_rule_sha256": "7c2ff803157549c409c8e24715bab0d9d37e2a602cefb27d94153070c89e5138",
+  "deltarecon_agent_commit": "2254a4df4ca8c9b099ff25ba44d4252d5288e00c",
+  "deltarecon_commit": "99612fd4ee39904b2178f220037fb7b4a1192018",
+  "counts": {
+    "cases": 1,
+    "groups": 1,
+    "merged_cases": 1,
+    "merged_groups": 1
+  },
+  "stages": [
+    {
+      "stage": "gettsim_alg2",
+      "walk_result_sha256": "774a0a81d44b80dd7ce2cb357e96d249d5485c8c43eee4906d224fdd590109ef",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_eltg",
+      "walk_result_sha256": "107659854f549641dc6dda4e4a63ce291ed57bd380a09c13e7bbbfffa4e4f363",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_favorability_check",
+      "walk_result_sha256": "5d3071d15bcf9ad21d00cf49b361587f79046e1adfb041f1b0ef164ca4cec177",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_kindergeld",
+      "walk_result_sha256": "cb1f2db9a7bf353ed34236c08aa7d5c02ee739a67aaf6539db46029062cd4add",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_kiz",
+      "walk_result_sha256": "5c1a04d60b4c2b98dec5dedb7cdd1c88704d615904c8cf2677a7c7ffcf5777fe",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 1,
+        "groups": 1,
+        "merged_cases": 1,
+        "merged_groups": 1
+      }
+    },
+    {
+      "stage": "gettsim_pensions",
+      "walk_result_sha256": "e5dd1b79e78c097653e04a92481c2b608ddeea7b0386989b6116b38114b8fec6",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_prio",
+      "walk_result_sha256": "2d39851f451b862b8418b11a8ea36ffe8493b3649b42ba309b5dbaf1e5458734",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_soli",
+      "walk_result_sha256": "a747c500cbd31d4b970d646bd0e3540767c2e1f1c98e52f3a3f4464599614659",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_ssc",
+      "walk_result_sha256": "2787fd8cc872c2fbb08b6a417ed88178209996bdd0f0d574f8bade12e232eac8",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_tax_sched",
+      "walk_result_sha256": "7f044036bdd3ebfbd41d04f36004f50de1b3abeab7e6fe4468baf2877c400b08",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_tax_transfer",
+      "walk_result_sha256": "4a61932bfa9cba6008f41e0e7664972aa9f87e4bc0966a385a914d11acbfb39f",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_uhv",
+      "walk_result_sha256": "9ab9e46ebfbc4e8640433c56aff883cc8dc92d1a8a62bebb774b8c48d32db6e4",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_ui",
+      "walk_result_sha256": "8dd15fa5f529003eab88bce0fbc107162ea4ff9fd739a05fc58f8ef046262a48",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_vorsorge",
+      "walk_result_sha256": "6cd2eda1438f32b8255bbdcfedd018b3959005d15f82494c395bf863af93e00d",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_wg",
+      "walk_result_sha256": "80f36fc233b376a5d5b5bd5cf65845ee647a589d213e9b83b4540e91988026ba",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "gettsim_zve",
+      "walk_result_sha256": "5ca31e4ec117c38a661c09ac497ef15a7bb5aacabfae6ef88b2e9169d74a1f0a",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+        },
+        "last": {
+          "state": 35,
+          "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "gettsim/development/gettsim_kiz/section-1/kinderzuschlag_m_vorläufig",
+      "group": "gettsim/development/gettsim_kiz/section-1",
+      "stage": "gettsim_kiz",
+      "sections": [
+        1,
+        1
+      ],
+      "quantity": "kinderzuschlag_m_vorläufig",
+      "older": {
+        "state": 0,
+        "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+      },
+      "newer": {
+        "state": 17,
+        "commit": "f55bc87f39ebda5812bd1c77adb9f2aee4197170"
+      },
+      "sum": 9.986424528301399,
+      "absolute_sum": 9.986424528301399,
+      "deviating_model_points": 5,
+      "deviating_coordinates": 5,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "780bdae68ad14cace205464bb8ff2c8ce8c8f4f0"
+          ],
+          "sum": 9.986424528301399,
+          "absolute_sum": 9.986424528301399
+        }
+      ],
+      "not_shown": [
+        "780bdae68ad14cace205464bb8ff2c8ce8c8f4f0"
+      ],
+      "features": {
+        "revisions": 17,
+        "authors": 4,
+        "contributing_steps": 1,
+        "steps_absolute_sum": 9.986424528301399,
+        "contributing_revisions": [
+          {
+            "revision": "780bdae68ad14cace205464bb8ff2c8ce8c8f4f0",
+            "class": [
+              "data",
+              "parameter",
+              "code"
+            ],
+            "files": 7,
+            "lines_added": 337,
+            "lines_removed": 96,
+            "commits": 1,
+            "message_length": 352
+          }
+        ]
+      }
+    }
+  ],
+  "merged": [
+    {
+      "id": "gettsim/development/gettsim_kiz/sections-1-2/kinderzuschlag_m_vorläufig",
+      "group": "gettsim/development/gettsim_kiz/sections-1-2",
+      "stage": "gettsim_kiz",
+      "sections": [
+        1,
+        2
+      ],
+      "quantity": "kinderzuschlag_m_vorläufig",
+      "older": {
+        "state": 0,
+        "commit": "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
+      },
+      "newer": {
+        "state": 35,
+        "commit": "a915aaed9539b6090d61d357af70584210e50d57"
+      },
+      "sum": 9.986424528301399,
+      "absolute_sum": 9.986424528301399,
+      "deviating_model_points": 5,
+      "deviating_coordinates": 5,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "780bdae68ad14cace205464bb8ff2c8ce8c8f4f0"
+          ],
+          "sum": 9.986424528301399,
+          "absolute_sum": 9.986424528301399
+        }
+      ],
+      "not_shown": [
+        "780bdae68ad14cace205464bb8ff2c8ce8c8f4f0",
+        "7e9a386b2320139e32023d42926aabdb0a223bcb"
+      ],
+      "features": {
+        "revisions": 35,
+        "authors": 9,
+        "contributing_steps": 1,
+        "steps_absolute_sum": 9.986424528301399,
+        "contributing_revisions": [
+          {
+            "revision": "780bdae68ad14cace205464bb8ff2c8ce8c8f4f0",
+            "class": [
+              "data",
+              "parameter",
+              "code"
+            ],
+            "files": 7,
+            "lines_added": 337,
+            "lines_removed": 96,
+            "commits": 1,
+            "message_length": 352
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+"""Tests of the committed case lists, ``cases/<core>/development.json``.
+
+A list is held against the committed cut rule and against itself. That it follows from its walks
+cannot be tested here, because no walk folder is committed: calling ``cases/case_list.py`` again
+where the walks lie shows it, and the tests on a real core walk one stage and compare. No test
+here reads a clone or uses the network.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+CASES = ROOT / "cases"
+LISTS = sorted(CASES.rglob("*.json"))
+
+
+def load(name: str, path: Path):
+    """The module at ``path``, under ``name``; neither ``cases/`` nor ``cores/<core>/`` is a package."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+cut_rule = load("cut_rule", CASES / "cut_rule.py")
+case_list = load("case_list", CASES / "case_list.py")
+
+
+@pytest.fixture(params=LISTS, ids=lambda path: path.relative_to(CASES).as_posix())
+def committed(request) -> tuple[Path, dict]:
+    return request.param, json.loads(request.param.read_bytes())
+
+
+def test_the_lists_of_the_development_stretches_alone_are_committed(committed):
+    """The list of a held-back stretch lies outside the working tree; only its hash is committed."""
+    path, document = committed
+    assert (document["document"], document["stretch"]) == ("case_list", "development")
+    assert path == CASES / document["core"] / "development.json"
+
+
+def test_a_list_has_the_stretch_and_the_sections_of_the_rule(committed):
+    """The boundaries of a stretch never change. The sections follow from the target length the list names,
+    which the rule may adjust once: a list made before that stays as it is until it is made again."""
+    _, document = committed
+    core = cut_rule.load_rule(cut_rule.RULE)[document["core"]]
+    stretch = core["development"]
+    assert document["repository"] == core["repository"]
+    assert document["first"] == {"state": 0, "commit": stretch["first"]}
+    assert document["last"] == {"state": stretch["revisions"], "commit": stretch["last"]}
+    assert [tuple(span) for span in document["sections"]] == cut_rule.sections(stretch["revisions"],
+                                                                               document["target_length"])
+
+
+def test_every_case_deviates_between_its_two_end_states(committed):
+    _, document = committed
+    stages = {entry["stage"]: entry for entry in document["stages"]}
+    count = len(document["sections"])
+    spans = {"cases": {(number, number) for number in range(1, count + 1)},
+             "merged": set(case_list.merged_sections(count))}
+    for kind, allowed in spans.items():
+        for case in document[kind]:
+            assert tuple(case["sections"]) in allowed and case["stage"] in stages
+            assert case["group"] == "/".join((document["core"], "development", case["stage"],
+                                              case_list.section_name(*case["sections"])))
+            assert case["id"] == f"{case['group']}/{case['quantity']}"
+            assert 0 <= case["older"]["state"] < case["newer"]["state"] <= document["last"]["state"]
+            assert abs(case["sum"]) <= case["absolute_sum"]
+            if case["deviating_coordinates"]:
+                assert case["absolute_sum"] > 0 and 0 < case["deviating_model_points"] <= case["deviating_coordinates"]
+            else:
+                assert case["added_coordinates"] or case["removed_coordinates"]
+    ids = [case["id"] for case in (*document["cases"], *document["merged"])]
+    assert len(ids) == len(set(ids))
+
+
+def test_the_numbers_of_a_list_are_those_of_its_cases(committed):
+    _, document = committed
+    assert document["counts"] == case_list.counts(document["cases"], document["merged"])
+    for entry in document["stages"]:
+        assert entry["counts"] == case_list.counts(
+            *([case for case in document[kind] if case["stage"] == entry["stage"]] for kind in ("cases", "merged")))
+    # The order is that of the stages, so the same walks give the same bytes.
+    names = [entry["stage"] for entry in document["stages"]]
+    assert names == sorted(set(names))
+    for kind in ("cases", "merged"):
+        listed = [names.index(case["stage"]) for case in document[kind]]
+        assert listed == sorted(listed)
+
+
+def test_a_list_names_commits_and_hashes_in_full(committed):
+    _, document = committed
+    commits = [document["deltarecon_agent_commit"], document["deltarecon_commit"]]
+    hashes = [document["cut_rule_sha256"], *(entry["walk_result_sha256"] for entry in document["stages"])]
+    assert all(re.fullmatch("[0-9a-f]{40}", commit) for commit in commits)
+    assert all(re.fullmatch("[0-9a-f]{64}", digest) for digest in hashes)
+
+
+def test_the_list_of_gettsim_holds_every_stage_of_its_adapter():
+    """The script takes the walks it finds and cannot know that one is missing."""
+    stages = load("gettsim_stages_of_the_list", ROOT / "cores" / "gettsim" / "gettsim_stages.py").STAGES
+    document = json.loads((CASES / "gettsim" / "development.json").read_bytes())
+    assert [entry["stage"] for entry in document["stages"]] == sorted(stages)

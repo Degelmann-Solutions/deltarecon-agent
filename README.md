@@ -83,7 +83,7 @@ measured on.
 |---|---|
 | The adapter of each core: two classes for DeltaRecon's protocol, a worker, the stage lists, a domain text, the lock of the pinned environment, a fetch script. Three cores are planned; GETTSIM is the first. | `cores/<core>/` |
 | The cut rule (the stretches of each core by commit hash), the script that checks it, the script that makes the clipped clones and the script that makes the clones of the cases | `cases/` |
-| The case list of the development stretch of a core | `cases/<core>/development.json`, not yet in the repository |
+| The case list of the development stretch of a core. GETTSIM has the first. | `cases/<core>/development.json` |
 | The hash of each case list held back | `cases/`, not yet in the repository |
 | The tests of the adapters | `tests/cores/<core>/` |
 | The tests of the cut rule and of the scripts in `cases/` | `tests/cases/` |
@@ -221,6 +221,10 @@ change the quantity, the revisions that change the input data the walk holds, wh
 shows, and features that are counts alone. The steps are not the answer to a case: two of them may
 cancel each other. No commit message, author, file name or diff of a core enters the list. The
 module text of the script describes every member.
+
+[cases/gettsim/development.json](cases/gettsim/development.json) is the list of the development
+stretch of GETTSIM. It holds one case: in the first of the two sections one quantity of one of the
+16 stages deviates. The merged sections show the same deviation once more.
 
 The same walk results give the same bytes. The script writes a new list or accepts one that holds
 these bytes, and never replaces another. A list names the walk results and the cut rule by hash,
