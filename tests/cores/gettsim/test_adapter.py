@@ -6,7 +6,11 @@ The behaviours of the adapter, each with the tests that hold it:
 - renamed names: ``test_a_later_state_runs_on_the_inputs_of_the_first_state``,
   ``test_a_later_state_runs_on_its_own_tables``, ``test_without_the_renames_a_later_state_fails``
 - held inputs: ``test_a_walk_holds_the_inputs_while_code_and_parameters_move``,
-  ``test_the_table_is_held_or_moves_with_the_revisions``
+  ``test_the_table_is_held_or_moves_with_the_revisions``; the revisions that change what a stage
+  uses: ``test_the_classes_a_revision_changes_for_a_stage``,
+  ``test_the_classes_of_a_stage_are_those_of_its_files``,
+  ``test_the_classes_of_a_stage_refuse_what_the_history_refuses``
+- the search within a revision: ``test_an_isolation_finds_the_elements_that_move_a_value``
 - a subset: ``test_a_subset_run_returns_the_values_of_the_full_run``
 - a foreign or unknown revision: ``test_a_revision_of_another_source_is_rejected``,
   ``test_an_unknown_revision_is_rejected``, ``test_an_enabled_revision_the_clone_lacks_does_not_apply``
@@ -47,13 +51,14 @@ The behaviours of the adapter, each with the tests that hold it:
   environment ``test_the_operation_reads_a_release_of_another_engine_version``,
   ``test_the_operation_reads_no_environment_and_starts_no_worker``; refusals
   ``test_the_operation_refuses_what_open_refuses``, ``test_a_table_the_operation_cannot_give_raises``,
-  ``test_a_person_or_a_year_that_is_no_whole_number_is_refused``,
   ``test_a_table_without_a_read_column_or_not_in_utf8_is_refused``; lines, rows and values
-  ``test_the_table_is_read_as_the_worker_reads_it``; the kinds ``test_the_kinds_of_the_columns``,
+  ``test_the_table_is_read_as_the_worker_reads_it``,
+  ``test_a_row_without_a_whole_person_or_year_has_no_id``; the kinds ``test_the_kinds_of_the_columns``,
   ``test_the_domain_text_holds_the_kinds_of_the_columns``; through DeltaRecon
   ``test_model_points_and_breakdown_through_deltarecon``,
   ``test_a_table_the_operation_cannot_give_ends_the_command``,
-  ``test_a_table_that_holds_a_model_point_twice_is_refused``
+  ``test_the_rows_of_a_repeated_model_point_are_left_out``,
+  ``test_a_row_without_an_id_is_left_out_unless_the_run_holds_its_point``
 """
 from __future__ import annotations
 
@@ -104,6 +109,19 @@ def recorded(deltarecon, folder: Path, stage: str, revision: str, *options) -> P
                       f"run-{folder.name}", "--output", request, *options) == 0
     deltarecon("run", request)
     return folder / "run-record.json"
+
+
+def git(clone: Path, *arguments: str) -> str:
+    """The output of a Git command in ``clone``, a copy a test made, with a fixed author."""
+    return subprocess.run(["git", "-C", str(clone), "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                           *arguments], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def copied(standin, tmp_path: Path) -> Path:
+    """A copy of the clone of the stand-in, for a test that adds a commit to it."""
+    clone = tmp_path / "copy" / "gettsim"
+    shutil.copytree(standin.clone, clone)
+    return clone
 
 
 @pytest.fixture
@@ -306,9 +324,11 @@ def test_a_walk_holds_the_inputs_while_code_and_parameters_move(standin, deltare
     result = stored(tmp_path / "walk" / "walk.result.json")
     assert result["ends"] == {"zero": {"state": 0, "outcome": "reproduced"}, "n": {"state": 8, "outcome": "reproduced"}}
     assert result["findings"] == [] and result["unattributed"] == []
-    # The table is held, and the four revisions that touch tables are named as not shown.
+    # The table is held, and the four revisions that touch tables are named as not shown. Two of them
+    # change the child benefit table: r3 its rows, r5 the name of a column.
     assert result["held"] == [{"kind": "input_data", "classes": ["data"],
-                               "not_shown": [standin.revisions[name] for name in ("r3", "r4", "r5", "r6")]}]
+                               "not_shown": [standin.revisions[name] for name in ("r3", "r4", "r5", "r6")],
+                               "not_shown_for_stage": [standin.revisions[name] for name in ("r3", "r5")]}]
     for state, name in enumerate(line):
         request = stored(tmp_path / "walk" / f"state-{state:02d}" / "request.json")
         assert request["release"] == standin.release("N", "r0")
@@ -684,6 +704,77 @@ def test_the_history_is_the_first_parent_line_with_messages_and_classes(standin)
     assert raised.value.code == "unknown_reference"
 
 
+@pytest.mark.parametrize("stage, tables", [
+    (CHILD_BENEFIT, ("r3", "r5")),  # its rows; the name of a column of expected values
+    (RENT, ("r4",)),                # the name of an input column
+    (HOUSING, ("r4", "r6")),        # the name of an input column; the name of the file
+    ("gettsim_soli", ()),
+])
+def test_the_classes_a_revision_changes_for_a_stage(standin, stage, tables):
+    """Code and parameters count for every stage, a table for its own stage alone, and a revision that
+    changes nothing the stage uses is not named. The ``engine_version`` is not read."""
+    older, newer = standin.release("N", "r0"), standin.release("N+1", "r8")
+    newer["references"][3]["value"] = "some other version"
+    classes = {"r1": {"parameter"}, "r2": {"code"}, "r4": {"code"}, "r5": {"code"}, "r8": {"parameter"}}
+    for name in tables:
+        classes[name] = classes.get(name, set()) | {"data"}
+    adapter = gettsim_adapter.GettsimAdapter()
+    assert adapter.stage_classes(stage, older, newer, standin.repositories) == {
+        standin.revisions[name]: frozenset(found) for name, found in classes.items()}
+    assert adapter.stage_classes(stage, older, older, standin.repositories) == {}
+
+
+@pytest.mark.parametrize("stage", [CHILD_BENEFIT, RENT, HOUSING])
+def test_the_classes_of_a_stage_are_those_of_its_files(standin, stage):
+    """Per revision the classes are those of the files ``revision_files`` gives, and among those
+    ``history`` gives. ``parts`` also changes the mode of a module, which is no change of its content."""
+    adapter = gettsim_adapter.GettsimAdapter()
+    for name in ("r8", "parts", "moved"):
+        older, newer = standin.release("N", "r0"), standin.release("N", name)
+        classes = adapter.stage_classes(stage, older, newer, standin.repositories)
+        history = adapter.history(older, newer, standin.repositories).revisions
+        assert set(classes) <= {revision.id for revision in history}
+        for revision in history:
+            files = adapter.revision_files(stage, revision.id, standin.repositories).files
+            assert classes.get(revision.id, frozenset()) == {file.change_class for file in files} <= revision.classes
+
+
+def test_a_change_of_the_mode_alone_is_no_class_of_a_stage(standin, tmp_path):
+    """``history`` names the class of a module whose mode alone changed, ``stage_classes`` does not."""
+    clone = copied(standin, tmp_path)
+    git(clone, "checkout", "--quiet", "-b", "mode", standin.revisions["r1"])
+    (clone / "gettsim" / "standin.py").chmod(0o755)
+    git(clone, "commit", "--quiet", "--all", "--message", "Make the module executable")
+    revision, older = git(clone, "rev-parse", "HEAD"), standin.release("N", "r1")
+    newer = json.loads(json.dumps(older).replace(standin.revisions["r1"], revision))
+    adapter = gettsim_adapter.GettsimAdapter()
+    (found,) = adapter.history(older, newer, clone.parent).revisions
+    assert (found.id, found.classes) == (revision, {"code"})
+    assert adapter.stage_classes(CHILD_BENEFIT, older, newer, clone.parent) == {}
+
+
+def test_the_classes_of_a_stage_refuse_what_the_history_refuses(standin, tmp_path):
+    adapter = gettsim_adapter.GettsimAdapter()
+    unknown = standin.release("N", "r0")
+    for reference in unknown["references"][:2]:
+        reference["value"] = f"git:{gettsim_adapter.REPOSITORY_URL}@{'0' * 40}"
+    shallow = tmp_path / "shallow"
+    git(standin.clone, "clone", "--quiet", "--depth", "2", "--branch", "main", standin.clone.as_uri(),
+        str(shallow / "gettsim"))
+    release, last = standin.release("N", "r0"), standin.release("N", "r8")
+    for older, repositories, kind, message in (
+            (unknown, standin.repositories, Rejection, "unknown_reference"),
+            (standin.release("N", "side"), standin.repositories, Rejection, "unrelated_revisions"),
+            (release, tmp_path / "nowhere", Rejection, "unknown_reference"),
+            (release, shallow, UsageError, "cut off")):
+        raised = []
+        for call in (adapter.history, lambda *names: adapter.stage_classes(CHILD_BENEFIT, *names)):
+            with pytest.raises(kind, match=message) as error:
+                call(older, last, repositories)
+            raised.append(str(error.value))
+        assert raised[0] == raised[1]
+
+
 @pytest.mark.parametrize("path, expected", [
     ("gettsim/parameters/kindergeld.yaml", "parameter"),
     ("gettsim/parameters/__init__.py", "code"),
@@ -949,6 +1040,34 @@ def test_a_mixed_or_faulty_set_of_elements_is_refused(standin, scratch):
     rejection = refused(standin, CHILD_BENEFIT, release, [faulty])
     assert (rejection.code, rejection.change_ids) == ("invalid_manifest", [faulty["id"]])
     assert list(scratch.iterdir()) == []  # nothing was restored
+
+
+def test_an_isolation_finds_the_elements_that_move_a_value(standin, deltarecon, tmp_path, capsys):
+    """``isolate`` on a walk that holds the table: every element of ``parts`` but the one of the table
+    moves a value, so all of them are selected, and the table element is left out and named. A
+    revision that moves no value, the renames of ``r4``, is refused, and nothing is written."""
+    stage = CHILD_BENEFIT
+    for name, last in (("parts", "parts"), ("renames", "r4")):
+        older = recorded(deltarecon, tmp_path / name / "first", stage, standin.revisions["r0"])
+        deltarecon("regression", older, "--revision", standin.revisions[last], "--output", tmp_path / name / "last")
+        assert deltarecon("walk", older, tmp_path / name / "last" / "run" / "run-record.json", "--output",
+                          tmp_path / name / "walk") == 0
+    changes = split_up(standin, stage, "parts")
+    table = element(changes, table_path("test_dfs_kindergeld.csv"))["id"]
+    output = tmp_path / "isolation"
+    assert deltarecon("isolate", tmp_path / "parts" / "walk", "--revision", standin.revisions["parts"], "--output",
+                      output) == 0
+    result = stored(output / "isolate.result.json")
+    assert result["selected"] == [change["id"] for change in changes if change["id"] != table]
+    assert len(result["selected"]) == 5
+    assert result["held"] == [{"kind": "input_data", "classes": ["data"], "elements": [table]}]
+    assert all(run["outcome"] == "succeeded" for run in result["runs"])
+    capsys.readouterr()
+    refused = tmp_path / "refused"
+    assert deltarecon("isolate", tmp_path / "renames" / "walk", "--revision", standin.revisions["r4"], "--output",
+                      refused) == 1
+    assert "no_deviation" in capsys.readouterr().out
+    assert not refused.exists()
 
 
 def test_a_subset_run_is_replayed_exactly(standin, deltarecon, tmp_path):
@@ -1227,13 +1346,14 @@ def test_the_table_is_read_as_the_worker_reads_it(tmp_path):
 @pytest.mark.parametrize("person, year", [
     (" 2", "2010"), ("+2", "2010"), ("2.", "2010"), ("NA", "2010"), ("", "2010"), ("1.5", "2010"), ("TRUE", "2010"),
     ("1e400", "2010"), ("2", "2010 "), ("2", "2010.5"), ("2", ""), ("2", "nan")])
-def test_a_person_or_a_year_that_is_no_whole_number_is_refused(person, year):
+def test_a_row_without_a_whole_person_or_year_has_no_id(person, year):
+    """The row is given as it stands, with the empty text as its id, and the other rows keep theirs."""
     declared = gettsim_stages.STAGES[CHILD_BENEFIT]
-    content = table_bytes(",".join(declared.read) + "\n",
-                          ",".join({"p_id": person, "jahr": year}.get(name, "1") for name in declared.read) + "\n")
-    what, text = ("person", person) if person != "2" else ("year", year)
-    with pytest.raises(RuntimeError, match=re.escape(f"holds the {what} {text!r} in line 2, which is no whole number")):
-        gettsim_adapter.model_point_table(declared, content)
+    lines = [[{"p_id": person_text, "jahr": year_text}.get(name, "1") for name in declared.read]
+             for person_text, year_text in ((person, year), ("3", "2010"))]
+    table = gettsim_adapter.model_point_table(
+        declared, table_bytes(*(",".join(line) + "\n" for line in (declared.read, *lines))))
+    assert table.rows == (("", *lines[0]), ("kindergeld/3/2010", *lines[1]))
 
 
 def test_a_table_without_a_read_column_or_not_in_utf8_is_refused():
@@ -1297,7 +1417,11 @@ def test_model_points_and_breakdown_through_deltarecon(standin, deltarecon, tmp_
         assert deltarecon("breakdown", record, "--output", tmp_path / call / "breakdown.json") == 0
         written.append(folder_bytes(tmp_path / call))
     assert written[0] == written[1] == written[2]
-    assert sorted(written[0]) == ["breakdown.json", "points/kindergeld.csv", "points/model-points.json"]
+    assert sorted(written[0]) == ["breakdown.json", "points/kindergeld.csv", "points/model-points.json",
+                                  "points/response.json"]
+    # Since contract 3.5 a copy of the response of the run stands beside the tables.
+    assert written[0]["points/response.json"] == (run.parent / "response.json").read_bytes()
+    assert "left_out" not in stored(tmp_path / "first" / "points" / "model-points.json")
     names = read_columns(CHILD_BENEFIT)
     assert written[0]["points/kindergeld.csv"].decode("utf-8").splitlines() == [
         ",".join(["model_point_id", *names]),
@@ -1339,18 +1463,53 @@ def test_a_table_the_operation_cannot_give_ends_the_command(standin, deltarecon,
     assert not (tmp_path / "points").exists() and not (tmp_path / "breakdown.json").exists()
 
 
-def test_a_table_that_holds_a_model_point_twice_is_refused(standin, deltarecon, tmp_path, capsys):
-    """A run of a subset without the repeated pair of person and year succeeds. The operation
-    gives the table as it stands; DeltaRecon refuses it and writes nothing."""
+def test_the_rows_of_a_repeated_model_point_are_left_out(standin, deltarecon, tmp_path):
+    """A run of a subset without the repeated pair of person and year succeeds. The operation gives
+    the table as it stands; DeltaRecon leaves both rows of the pair out and names them."""
     record = recorded(deltarecon, tmp_path / "subset", CHILD_BENEFIT, "repeated", "--subset", "kindergeld/5/2011")
     response = stored(tmp_path / "subset" / "response.json")
     assert response["outcome"] == "succeeded"
     (table,) = tables_of(standin, CHILD_BENEFIT, response["release"])
-    assert [row[0] for row in table.rows].count("kindergeld/1/2010") == 2
+    ids = [row[0] for row in table.rows]
+    assert ids.count("kindergeld/1/2010") == 2
+    assert deltarecon("model-points", record, "--output", tmp_path / "points") == 0
+    assert stored(tmp_path / "points" / "model-points.json")["left_out"] == [
+        {"table": "kindergeld", "row": number, "rules": [21], "model_point_id": "kindergeld/1/2010"}
+        for number, name in enumerate(ids, start=1) if name == "kindergeld/1/2010"]
+    with open(tmp_path / "points" / "kindergeld.csv", newline="", encoding="utf-8") as stream:
+        _, *rows = csv.reader(stream)
+    assert [row[0] for row in rows] == [name for name in ids if name != "kindergeld/1/2010"]
+
+
+def test_a_row_without_an_id_is_left_out_unless_the_run_holds_its_point(standin, deltarecon, tmp_path, capsys):
+    """pandas reads the person `` 2`` as 2, so a state whose table writes it runs; the number format
+    refuses it, so the row has no id. A run of a subset without the person has a document that names
+    the row as left out; for the full run DeltaRecon misses the model point and writes nothing."""
+    clone = copied(standin, tmp_path)
+    git(clone, "checkout", "--quiet", "-b", "spelled", standin.revisions["r0"])
+    path = clone / table_path("test_dfs_kindergeld.csv")
+    header, first, second, *further = path.read_text("utf-8").splitlines()
+    fields = second.split(",")
+    person = header.split(",").index("p_id")
+    assert fields[person] == "2"
+    fields[person] = " 2"
+    path.write_text("\n".join([header, first, ",".join(fields), *further]) + "\n", "utf-8")
+    git(clone, "commit", "--quiet", "--all", "--message", "Write a person with a blank")
+    for name, options in (("full", ()), ("subset", ("--subset", "kindergeld/5/2011"))):
+        request = tmp_path / name / "request.json"
+        assert deltarecon("request", "--revision", "spelled", "--stage", CHILD_BENEFIT, "--label", "N", "--run-id",
+                          name, "--output", request, *options, repositories=clone.parent) == 0
+        assert deltarecon("run", request, repositories=clone.parent) == 0
+    assert "kindergeld/2/2010" in export(tmp_path / "full" / "results.csv")[1]
+    assert deltarecon("model-points", tmp_path / "subset" / "run-record.json", "--output", tmp_path / "points",
+                      repositories=clone.parent) == 0
+    assert stored(tmp_path / "points" / "model-points.json")["left_out"] == [
+        {"table": "kindergeld", "row": 2, "rules": [21]}]
     capsys.readouterr()
-    assert deltarecon("model-points", record, "--output", tmp_path / "points") == 2
-    assert "holds the model point kindergeld/1/2010 twice" in capsys.readouterr().err
-    assert not (tmp_path / "points").exists()
+    assert deltarecon("model-points", tmp_path / "full" / "run-record.json", "--output", tmp_path / "none",
+                      repositories=clone.parent) == 2
+    assert "lacks the model point kindergeld/2/2010 of the run" in capsys.readouterr().err
+    assert not (tmp_path / "none").exists()
 
 
 # --- release identities ----------------------------------------------------------------------

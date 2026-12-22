@@ -27,6 +27,16 @@ The acceptance of the model point tables, by test:
   exit status 0 and writes the same bytes twice; no attribute of a breakdown is pinned:
   ``test_a_breakdown_of_each_comparison_to_the_last_state``.
 
+The acceptance under contract 3.5 of DeltaRecon, by test:
+
+- the revisions of the development stretch that change what a stage uses, for every stage, are
+  those whose files ``revision_files`` gives: ``test_the_classes_of_the_development_stretch``;
+- the own child benefit table of a state that repeats pairs of person and year has a document of
+  model point tables for a run without them: ``test_the_repeated_rows_of_a_real_table_are_left_out``;
+- ``search`` finds the one revision that moves a value on the inputs of the first state, and
+  ``isolate`` selects elements of it that reproduce the change and no longer do without any one of
+  them: ``test_a_search_and_an_isolation_name_the_elements_of_the_deviation``.
+
 The acceptance of the elements of a revision, by test:
 
 - ``elements`` splits each revision of the development stretch for ``gettsim_wg``, or refuses
@@ -299,6 +309,48 @@ def test_the_history_of_the_development_stretch(real_core):
     assert history.revisions[0].message.startswith("Fix CI (#250)\n")
 
 
+# The revisions of the development stretch that change the table of a stage, of the six that touch
+# a table; the stages that are not named have none.
+TABLE_REVISIONS = {
+    "gettsim_alg2": ["7e9a386"], "gettsim_favorability_check": ["aac3c3a"],
+    "gettsim_kindergeld": ["dde93b2", "aac3c3a", "3afe537"], "gettsim_kiz": ["780bdae", "7e9a386"],
+    "gettsim_tax_transfer": ["7e9a386"], "gettsim_wg": ["1685e7b", "7e9a386"],
+}
+
+
+def test_the_classes_of_the_development_stretch(real_core):
+    """``stage_classes`` for every stage: the classes of the files ``revision_files`` gives, revision by
+    revision, and the revisions that change its table. 27 revisions change something a stage uses."""
+    adapter = gettsim_adapter.GettsimAdapter(1)
+    repositories = adapter.repositories_folder(None)
+    first, last = (adapter.describe(STAGES[0], "x", revision, {}, repositories) for revision in (FIRST, LAST))
+    revisions = [revision.id for revision in adapter.history(first, last, repositories).revisions]
+    for stage in STAGES:
+        classes = adapter.stage_classes(stage, first, last, repositories)
+        files = {revision: {file.change_class for file in adapter.revision_files(stage, revision, repositories).files}
+                 for revision in revisions}
+        assert classes == {revision: found for revision, found in files.items() if found}, stage
+        assert len(classes) == 27
+        assert [revision[:7] for revision in revisions if "data" in classes.get(revision, ())] == TABLE_REVISIONS.get(
+            stage, []), stage
+
+
+def test_the_repeated_rows_of_a_real_table_are_left_out(real_core, tmp_path):
+    """``fbdb158`` holds three pairs of person and year more than once in the child benefit table, in 7
+    of its 34 rows. A run on it without these pairs succeeds, and ``model-points`` names the 7 rows."""
+    request, output = tmp_path / "run" / "request.json", tmp_path / "points"
+    assert command("request", "--revision", "fbdb158", "--stage", "gettsim_kindergeld", "--label", "own", "--run-id",
+                   "own", "--output", request, "--subset", "kindergeld/1/2019") == 0
+    assert command("run", request) == 0
+    assert command("model-points", tmp_path / "run" / "run-record.json", "--output", output) == 0
+    left_out = stored(output / "model-points.json")["left_out"]
+    assert Counter(row["model_point_id"] for row in left_out) == {
+        "kindergeld/24/2013": 2, "kindergeld/10/2020": 2, "kindergeld/11/2021": 3}
+    assert {(row["table"], *row["rules"]) for row in left_out} == {("kindergeld", 21)}
+    with open(output / "kindergeld.csv", newline="", encoding="utf-8") as stream:
+        assert len(list(csv.reader(stream))) == 1 + 34 - 7
+
+
 # --- the elements of a revision ------------------------------------------------------------
 
 # The revisions of the development stretch that yield no element for the stage gettsim_wg.
@@ -408,6 +460,29 @@ def test_code_and_parameters_run_on_the_inputs_of_the_first_state(real_core, rev
         with pytest.raises(Rejection) as raised:
             outcomes(stage, base, [table])
         assert (raised.value.code, raised.value.change_ids) == ("invalid_manifest", [table["id"]])
+
+
+def test_a_search_and_an_isolation_name_the_elements_of_the_deviation(first_runs, last_regressions, tmp_path):
+    """The five values of ``gettsim_kiz`` that differ between the two ends of the stretch come from
+    ``780bdae`` alone. Of its ten elements of code and parameters five are selected; its table element
+    is left out, because the search holds the table. Most subsets fail in the core: they are parts of one
+    change. The search runs 7 states where a walk runs 36."""
+    records = first_runs / "kiz" / "first" / "run-record.json", last_regressions / "kiz" / "run" / "run-record.json"
+    assert command("search", *records, "--output", tmp_path / "search") == 0
+    found = stored(tmp_path / "search" / "search.result.json")
+    (held,) = found["held"]
+    assert held["kind"] == "input_data" and len(held["not_shown"]) == 6
+    assert [revision[:7] for revision in held["not_shown_for_stage"]] == TABLE_REVISIONS["gettsim_kiz"]
+    assert command("isolate", tmp_path / "search", "--revision", "780bdae", "--output", tmp_path / "isolation") == 0
+    result = stored(tmp_path / "isolation" / "isolate.result.json")
+    classes = {change["id"]: change["class"] for change in stored(tmp_path / "isolation" / "elements.json")["changes"]}
+    assert Counter(classes.values()) == {"code": 7, "parameter": 3, "data": 1}
+    (held,) = result["held"]
+    assert held["kind"] == "input_data" and [classes[element] for element in held["elements"]] == ["data"]
+    assert Counter(classes[element] for element in result["selected"]) == {"code": 3, "parameter": 2}
+    assert [entry["element"] for entry in result["without"]] == result["selected"]
+    assert not any(entry["reproduces"] for entry in result["without"])
+    assert result["counts"]["does_not_apply"] == 0
 
 
 def test_a_rename_in_the_code_alone_or_in_the_table_alone(real_core):

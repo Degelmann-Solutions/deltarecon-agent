@@ -41,10 +41,10 @@ a pair of person and year more than once at 23 of the 36 states, from
 `dde93b22756f3fd8ac48507f0ca151ffa29f96ea` to `fbdb15830ab8ec1d055a47ddfb9e88909e09a891` on
 the first-parent line. It repeats one pair at the first 15 of these states and three pairs at
 the last 8. DeltaRecon fails a model point id that a release holds more than once, so a run of
-`gettsim_kindergeld` on the own table of such a state ends `failed` and writes no export, and
-DeltaRecon refuses the model point table of such a state (see "Model point tables"). A run on
-the table of the first state is not affected, whatever state computes it: a walk that holds
-`input_data` reads that table at every state.
+`gettsim_kindergeld` on the own table of such a state ends `failed` and writes no export, unless
+its selection leaves the repeated ids out (see "Model point tables"). A run on the table of the
+first state is not affected, whatever state computes it: a walk that holds `input_data` reads that
+table at every state.
 
 ## Time basis
 
@@ -148,13 +148,19 @@ revision moves a value:
 - A changed header of a table counts as `data`, also when no row changes.
 
 The classes belong to the repository, not to a stage: a revision that changes the table of one
-stage carries `data` in the history of every stage.
+stage carries `data` in the history of every stage. What a revision changes for one stage the
+adapter says apart: the classes of the paths the stage uses, which are the paths of the classes
+`code` and `parameter` and the table of the stage under each file name it has had, each only when
+its content changes. The code and the parameters count for every stage, also a module the stage does
+not load.
 
 One revision fixes `code_state`, `parameter_set` and `input_data`. The adapter can hold
 `input_data`, the table of the stage, while revisions are applied: the code and the parameters
 are then those of the last enabled revision, and the table is that of the release. DeltaRecon
-then names every revision that carries `data` as not shown: its change of a table is left out,
-while its changes of code and parameters are applied.
+then names every revision that carries `data` as not shown (`not_shown`): its change of a table is
+left out, while its changes of code and parameters are applied. Among them it names those that
+change the table of the stage (`not_shown_for_stage`). The others change tables of other stages, so
+nothing of their effect on this stage is left out.
 
 A revision can also be split into elements, each a hunk of a file it changes, or a whole file it
 adds, deletes, or changes when the file is not UTF-8 before or after, and any subset of them
@@ -238,17 +244,23 @@ lacks is empty, and a surplus field is not read.
 
 A run reads the table with pandas, which also accepts spellings that the number format of
 DeltaRecon refuses, such as ` 2`, `+2`, `2.` and `NA`. The model point table gives the text, not
-what pandas makes of it, so a state whose table holds such a spelling can run while
-`model-points` and `breakdown` end with an error and write nothing: in `p_id` and `jahr` the
-adapter refuses it, because the id is formed from their whole numbers (`1.0` is 1); in a column
-of the kind `number` DeltaRecon refuses it. No table of the 36 states of the development stretch
-holds such a spelling.
+what pandas makes of it, so a state can run although the number format refuses a spelling in its
+table. With such a spelling in `p_id` or `jahr` the adapter gives the row without an id, because
+the id is formed from their whole numbers (`1.0` is 1); in a column of the kind `number` the value
+is no number. No table of the 36 states of the development stretch holds such a spelling.
 
 A table that holds a pair of person and year twice holds a model point id twice. The adapter
-gives it as it stands, and DeltaRecon refuses it: `model-points` and `breakdown` end with an
-error and write nothing. Both read succeeded runs only. On the own table of such a state a run
-succeeds only with a selection that leaves the repeated ids out, and its table is refused all the
-same.
+gives it as it stands.
+
+What DeltaRecon makes of a row without an id, a row of a repeated id, and a row with a value that
+is no number depends on the run:
+
+- The row belongs to no model point of the run, because the selection leaves it out: DeltaRecon
+  leaves the row out of the table, and `model-points` names it in the member `left_out` of its
+  document. A run on the own table of a state that repeats a pair of person and year succeeds only
+  with such a selection.
+- The row belongs to a model point of the run: `model-points` and `breakdown` end with an error and
+  write nothing. A row without an id shows as a model point of the run that the table lacks.
 
 ## Environment
 

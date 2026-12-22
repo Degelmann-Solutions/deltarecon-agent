@@ -38,11 +38,11 @@ A release is named by four references without an artifact:
 A missing or a surplus reference, two state commits, another repository, a hash that is no
 commit of the clone, a commit without the package or without the table of the stage, a commit
 whose files the clone does not hold, and an ``engine_version`` other than the present one are
-rejected with ``unknown_reference``. ``history``, ``input_revision``, ``state_release`` and
-``model_point_tables`` read less of a recorded identity: ``history`` the two references of the
-state commit, the other three the reference of the input data as well. They neither read nor
-check any other reference, so they take an identity that names another ``engine_version``, none,
-or a kind this adapter does not record.
+rejected with ``unknown_reference``. ``history``, ``stage_classes``, ``input_revision``,
+``state_release`` and ``model_point_tables`` read less of a recorded identity: ``history`` and
+``stage_classes`` the two references of the state commit, the other three the reference of the
+input data as well. They neither read nor check any other reference, so they take an identity
+that names another ``engine_version``, none, or a kind this adapter does not record.
 
 The clone is ``<repositories>/gettsim``; without ``--repositories`` the folder is
 ``repositories/`` of this repository. ``fetch.py`` creates it as a clipped clone: it ends at the
@@ -155,10 +155,12 @@ A value is the text that stands in the table; no value is taken for a placeholde
 holds every row, also the rows of model points a run leaves out.
 
 The person and the year are read under the reader grammar of the number format of DeltaRecon,
-as the whole numbers pandas and the worker make of them: ``1.0`` is 1. A person or a year that
-is no whole number under that grammar, a header that lacks a column the worker reads, and a
-table that is not UTF-8 raise ``RuntimeError``. A table that holds an id twice is given as it
-stands; DeltaRecon refuses it.
+as the whole numbers pandas and the worker make of them: ``1.0`` is 1. A row whose person or year
+is no whole number under that grammar has no id: its first column is the empty text, its other
+values are given as they stand. A table that holds an id twice is given as it stands as well.
+What becomes of such a row is DeltaRecon's matter: it leaves the row out and names it when the
+row belongs to no model point of the run, and refuses the table otherwise. A header that lacks a
+column the worker reads and a table that is not UTF-8 raise ``RuntimeError``.
 
 History
 -------
@@ -172,8 +174,19 @@ touched path, without rename detection:
 - every other path has no class.
 
 The classes follow the paths: a value set by law that stands in a Python module counts as
-``code``. A clone whose history is cut off (a shallow clone) is a usage error, for ``history``
-and for ``revision_files``, found before the clone is asked for a commit.
+``code``. A clone whose history is cut off (a shallow clone) is a usage error, for ``history``,
+``stage_classes`` and ``revision_files``, found before the clone is asked for a commit.
+
+``history`` is the same for every stage: a revision that changes the table of one stage carries
+``data`` in the history of all of them. ``stage_classes`` says what a revision changes for one
+stage, for the revisions of the same history: the classes of the paths ``revision_files`` gives
+for the stage, that is of the paths of the classes ``code`` and ``parameter`` and of the table of
+the stage under each of its file names, each only when its content differs from the first parent.
+A revision that changes no such path is not named. DeltaRecon asks for it when a walk or a search
+holds ``input_data``, and then names, beside every revision that touches a table, those that
+change the table of the stage. It refuses what ``history`` refuses. It compares the object ids of
+the two trees and reads no content, so it does not refuse a commit whose files the clone does
+not hold, or a file that is not a regular one, as ``revision_files`` does.
 
 Options
 -------
@@ -286,13 +299,20 @@ def _refuse_cut_off(git_dir: Path, repositories: Path) -> None:
                          f"{Path(repositories).resolve() / CLONE_NAME} away and make the clone with: {FETCH_HINT}")
 
 
-def _touched(git_dir: Path, parent: str, revision: str) -> list[str]:
-    """The paths that differ between the commit ``revision`` and ``parent``, without rename detection."""
-    done = _git(git_dir, "diff-tree", "-r", "--no-renames", "--name-only", "-z", parent, revision)
+def _touched(git_dir: Path, parent: str, revision: str) -> dict[str, bool]:
+    """The paths that differ between the commit ``revision`` and ``parent``, without rename detection,
+    each with whether its content differs: it does not where the mode of the file alone changed."""
+    done = _git(git_dir, "diff-tree", "-r", "--no-renames", "--raw", "--no-abbrev", "-z", parent, revision)
     if done.returncode:
         raise Rejection("unknown_reference", f"The difference of the commit {revision} to its first "
                         "parent cannot be read.")
-    return [path.decode("utf-8", "replace") for path in done.stdout.split(b"\0") if path]
+    # One entry is two fields: ":<mode> <mode> <object id> <object id> <status>" and the path.
+    fields = done.stdout.split(b"\0")
+    touched = {}
+    for head, path in zip(fields[::2], fields[1::2]):
+        _old_mode, _new_mode, before, after, _status = head.split(b" ")
+        touched[path.decode("utf-8", "replace")] = before != after
+    return touched
 
 
 def _tree(git_dir: Path, revision: str, path: str) -> dict[str, tuple[str, str]]:
@@ -600,6 +620,12 @@ def _table_paths(stage: declared.Stage) -> list[str]:
     return [f"{declared.TABLE_FOLDER}/{name}" for name in _names(stage.file, declared.TABLE_RENAMES)]
 
 
+def _uses(stage: declared.Stage, path: str) -> bool:
+    """Whether a run of ``stage`` uses the path of a revision: the code, the parameters, and the table
+    of the stage under each file name it has had, but no table of another stage."""
+    return path_class(path) in ("code", "parameter") or path in _table_paths(stage)
+
+
 def _subset(stage: declared.Stage, state: State, package: dict[str, bytes], table: bytes,
             changed: dict[str, bytes | None]) -> tuple[State, dict[str, bytes], bytes]:
     """The subset state: the contents ``changed`` laid over the package and the table of ``state``,
@@ -685,14 +711,11 @@ def _compute(git_dir: Path, stage: declared.Stage, state: State, environment: En
 # --- the model point table -------------------------------------------------------------------
 
 
-def _whole(text: str, what: str, stage: declared.Stage, line: int) -> int:
+def _whole(text: str) -> int | None:
     """The whole number ``text`` writes under the reader grammar of the number format, as pandas
-    and the worker read it: ``1.0`` is 1."""
+    and the worker read it: ``1.0`` is 1. ``None`` when it writes none."""
     value = float(text) if READER_NUMBER.fullmatch(text) else None
-    if value is None or not value.is_integer():
-        raise RuntimeError(f"the table of the stage {stage.id} holds the {what} {text[:40]!r} in line {line}, which "
-                           "is no whole number of the number format")
-    return int(value)
+    return int(value) if value is not None and value.is_integer() else None
 
 
 def model_point_table(stage: declared.Stage, content: bytes, at_data=None) -> ModelPointTable:
@@ -704,8 +727,9 @@ def model_point_table(stage: declared.Stage, content: bytes, at_data=None) -> Mo
     further columns are those the worker reads, in the order of the table, each under its name
     of the first state with the kind ``gettsim_stages.column_kind`` gives; a name the header holds
     twice names its first column. A value is the text that stands in the table, the empty text for
-    a field a row lacks. Raises ``RuntimeError`` for a table that is not UTF-8, a header without a
-    column the worker reads, and a person or a year that is no whole number of the number format."""
+    a field a row lacks. The id of a row whose person or year is no whole number of the number format
+    is the empty text. Raises ``RuntimeError`` for a table that is not UTF-8 and a header without a
+    column the worker reads."""
     at_data = at_data or (lambda name: name)
     try:
         text = content.decode("utf-8-sig")
@@ -723,9 +747,9 @@ def model_point_table(stage: declared.Stage, content: bytes, at_data=None) -> Mo
         if not row or (len(row) == 1 and not row[0].strip(BLANKS)):
             continue
         values = {name: row[position[name]] if position[name] < len(row) else "" for name in names}
-        person, year = (_whole(values[name], what, stage, reader.line_num)
-                        for name, what in ((declared.PERSON, "person"), (declared.YEAR, "year")))
-        rows.append(("%s/%d/%d" % (stage.table, person, year), *(values[name] for name in names)))
+        person, year = _whole(values[declared.PERSON]), _whole(values[declared.YEAR])
+        model_point_id = "" if person is None or year is None else "%s/%d/%d" % (stage.table, person, year)
+        rows.append((model_point_id, *(values[name] for name in names)))
     columns = [TableColumn(name, declared.column_kind(name)) for name in (declared.MODEL_POINT_ID, *names)]
     return ModelPointTable(stage.table, tuple(columns), tuple(rows))
 
@@ -804,7 +828,10 @@ class GettsimAdapter:
 
     # --- the history -----------------------------------------------------------------------
 
-    def history(self, older, newer, repositories) -> History:
+    @staticmethod
+    def _main_line(older, newer, repositories) -> tuple[Path, list[str]]:
+        """The Git folder of the clone, and the first-parent chain between the state commits of two
+        identities, oldest first: the older commit, then every revision up to the newer one."""
         old, new = _state_revision(older), _state_revision(newer)
         git_dir = _clone(repositories)
         _refuse_cut_off(git_dir, repositories)
@@ -818,15 +845,30 @@ class GettsimAdapter:
             raise Rejection("unrelated_revisions", f"The revision {old} does not lie on the main line of "
                             f"{new}: it is not reached from it by first parents. Name the older "
                             "result first; a revision inside a merged branch is no point of the main line.")
-        between = line[:line.index(old)][::-1]  # after the older commit, oldest first
+        return git_dir, line[:line.index(old) + 1][::-1]
+
+    def history(self, older, newer, repositories) -> History:
+        git_dir, line = self._main_line(older, newer, repositories)
         revisions = []
-        for parent, revision, commit in zip([old] + between, between, _blobs(git_dir, between)):
+        for parent, revision, commit in zip(line, line[1:], _blobs(git_dir, line[1:])):
             # The message is everything after the first empty line of the commit object.
             _, separator, message = commit.partition(b"\n\n")
             classes = {path_class(path) for path in _touched(git_dir, parent, revision)}
             revisions.append(Revision(revision, message.decode("utf-8", "replace") if separator else "",
                                       frozenset(classes - {None})))
-        return History(SOURCE, old, new, tuple(revisions))
+        return History(SOURCE, line[0], line[-1], tuple(revisions))
+
+    def stage_classes(self, stage, older, newer, repositories) -> dict[str, frozenset[str]]:
+        """Per revision of ``history`` the classes of the paths whose content it changes and the stage
+        uses: those of the files ``revision_files`` gives for it. A revision without one is not named."""
+        git_dir, line = self._main_line(older, newer, repositories)
+        declaration, named = declared.STAGES[stage], {}
+        for parent, revision in zip(line, line[1:]):
+            classes = {path_class(path) for path, changed in _touched(git_dir, parent, revision).items()
+                       if changed and _uses(declaration, path)}
+            if classes:
+                named[revision] = frozenset(classes)
+        return named
 
     def revision_files(self, stage, revision, repositories) -> RevisionFiles:
         """The files the commit ``revision`` names changes against its first parent, for ``stage``.
@@ -852,10 +894,9 @@ class GettsimAdapter:
         _require_contents(git_dir, [object_id for files in trees.values() for _, object_id in files.values()],
                           f"{parent} and {commit}")
         before, after = ({path: object_id for path, (_, object_id) in trees[name].items()} for name in (parent, commit))
-        tables = _table_paths(declared.STAGES[stage])
-        touched = sorted(_touched(git_dir, parent, commit))
-        used = [path for path in touched if (path_class(path) in ("code", "parameter") or path in tables)
-                and before.get(path) != after.get(path)]
+        differences = _touched(git_dir, parent, commit)
+        touched = sorted(differences)
+        used = [path for path in touched if differences[path] and _uses(declared.STAGES[stage], path)]
 
         def contents(ids: dict[str, str]) -> dict[str, bytes]:
             paths = [path for path in used if path in ids]
