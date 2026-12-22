@@ -46,6 +46,11 @@ The acceptance of the elements of a revision, by test:
 - the code and parameter elements of a revision on the inputs of the first state give the values
   of the state after on them: ``test_code_and_parameters_run_on_the_inputs_of_the_first_state``;
 - code and table may stand under different names: ``test_a_rename_in_the_code_alone_or_in_the_table_alone``.
+
+The acceptance of the case list, by test:
+
+- the walk of ``gettsim_kiz`` over the development stretch, by the commands of the README, gives one
+  case, whose one contributing step is ``780bdae``: ``test_the_case_list_of_a_walk_over_the_stretch``.
 """
 from __future__ import annotations
 
@@ -68,9 +73,12 @@ from degelmann.deltarecon.__main__ import main
 from degelmann.deltarecon.elements import split
 from degelmann.deltarecon.protocol import ModelPointFailure, Rejection
 
+CORE = Path(gettsim_adapter.__file__).resolve().parent
+sys.path.insert(0, str(CORE.parents[1] / "cases"))
+import case_list
+
 pytestmark = pytest.mark.real_core
 
-CORE = Path(gettsim_adapter.__file__).resolve().parent
 ENGINE = ["--engine", "gettsim_adapter:GettsimAdapter", "--engine-path", str(CORE)]
 FIRST = "1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3"
 LAST = "a915aaed9539b6090d61d357af70584210e50d57"
@@ -624,3 +632,29 @@ def test_the_stage_lists_are_those_of_the_first_state(real_core, stage):
         assert name in header and unicodedata.normalize("NFC", name) == name
     # No quantity is read from the table: a target is never an input of its own stage.
     assert not set(declared.targets) & set(declared.inputs)
+
+
+def test_the_case_list_of_a_walk_over_the_stretch(first_runs, tmp_path, monkeypatch):
+    """The five values of ``gettsim_kiz`` that ``780bdae`` changes are one quantity in section 1, so they are
+    one case, and one more over the merged sections. Nothing else changes a value of the stage: both have the
+    one contributing step. All 36 states run, so no boundary moves."""
+    walks, output = tmp_path / "walks", tmp_path / "list.json"
+    folder, recorded = walks / "gettsim_kiz", first_runs / "kiz" / "first" / "run-record.json"
+    assert command("regression", recorded, "--revision", LAST, "--label", "last", "--output", folder / "last") == 1
+    assert command("walk", recorded, folder / "last" / "run" / "run-record.json", "--output", folder / "walk") == 0
+    # The list names a commit of this repository, whose working tree may hold changes during a test.
+    monkeypatch.setattr(case_list, "agent_commit", lambda name: "0" * 40)
+    assert case_list.main(["gettsim", "development", "--walks", str(walks), "--output", str(output)]) == 0
+    listed = stored(output)
+    (stage,), (case,), (merged,) = listed["stages"], listed["cases"], listed["merged"]
+    assert (stage["did_not_run"], stage["moves"], stage["dropped"]) == ([], [], [])
+    assert (case["older"], merged["newer"]) == ({"state": 0, "commit": FIRST}, {"state": 35, "commit": LAST})
+    assert case["newer"]["state"] == listed["sections"][0][1]
+    for entry in (case, merged):
+        assert entry["quantity"] == "kinderzuschlag_m_vorläufig"
+        assert entry["deviating_model_points"] == entry["deviating_coordinates"] == 5
+        assert entry["added_coordinates"] == entry["removed_coordinates"] == 0
+        (step,) = entry["contributing_steps"]
+        assert [revision[:7] for revision in step["revisions"]] == ["780bdae"]
+        assert step["sum"] == entry["sum"] and step["absolute_sum"] == entry["absolute_sum"]
+    assert [revision[:7] for revision in merged["not_shown"]] == TABLE_REVISIONS["gettsim_kiz"]

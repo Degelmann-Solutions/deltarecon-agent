@@ -60,15 +60,16 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
 |---|---|---|
 | Adapter of a core: the classes for DeltaRecon's protocol, the worker, the stage lists, the domain text, the lock of each pinned environment, the scripts that fetch and build | `cores/<core>/` | yes |
 | Tests of an adapter | `tests/cores/<core>/` | yes |
-| Tests of the cut rule and its check script | `tests/cases/` | yes |
+| Tests of the cut rule and of the scripts in `cases/` | `tests/cases/` | yes |
 | Clipped clone of a core, which ends at the last development state | `/repositories/` | no |
 | Full clone of a core, for the full check of the cut rule | `../deltarecon-cores-clones/`, outside the working tree | no |
 | Pinned environment of a core | `/environments/` | no |
-| Cut rule (the commits that bound each stretch of a core), the script that checks it, the script that makes the clipped clones, and the script that derives a case list from a walk result | `cases/` | yes |
-| Case list of a development stretch | `cases/<core>/` | yes |
-| Output of a development stretch: walk folders and runs | `runs/` | no, only the hash of each walk result |
+| Cut rule (the commits that bound each stretch of a core), the script that checks it, the script that makes the clipped clones, the script that derives a case list from the walks over a stretch, and the script that makes the clones of the cases | `cases/` | yes |
+| Case list of a development stretch, `development.json`: `uv run python cases/case_list.py <core> development` | `cases/<core>/` | yes |
+| Output of a development stretch: walk folders and runs | `runs/<core>/development/<stage>/` | no, only the hash of each walk result, in the case list |
+| Clones for the development cases, one per state at which a case ends: `uv run python cases/case_clones.py cases/<core>/development.json` | `/case-clones/` | no |
 | Case lists of the held-back sets | outside the working tree | no, only the hash of each list |
-| Output and transcripts of the held-back sets | outside the working tree | no |
+| Output and transcripts of the held-back sets, and the clones for their cases | outside the working tree | no |
 
 - Package boundary: only the agent is installable. Nothing under `cores/` or `cases/` is part of the package or a dependency of it, the agent imports neither, and neither imports the agent. The measurement code is the one place that imports both sides.
 - DeltaRecon stays as it is. If its protocol or one of its commands does not fit a core, write that down as a finding for the DeltaRecon repository instead of bending the adapter around it.

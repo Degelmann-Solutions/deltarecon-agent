@@ -1,0 +1,457 @@
+"""Derive the case list of a stretch from the walks over it.
+
+    uv run python cases/case_list.py <core> <stretch> [--walks FOLDER] [--output FILE]
+        [--repositories FOLDER] [--rule FILE]
+
+A walk of DeltaRecon runs one stage of a core on every state of a stretch. This script reads one
+walk per stage, cuts the stretch into sections by the cut rule ``cut_rule.toml`` beside it, and
+compares the results of the two end states of each section. A case is one quantity of one stage
+that deviates between them. Nobody picks a case by hand, and no case comes from the steps of a walk
+alone: contributions can cancel each other between the ends.
+
+For every stage the script
+
+- checks the walk, which lies in ``<walks>/<stage>/walk``: both ends reproduce the recorded results,
+  every file the walk result names is there with its hash, and the revisions are a part of the
+  first-parent chain of the stretch, without a gap. A walk that starts later or ends earlier than
+  the stretch is taken for one whose end does not run: the list names the move, and the script cannot
+  check the reason;
+- moves each boundary of a section whose state did not run, as the header of the rule says: to the
+  next later state that ran, else to the nearest earlier one, for both sections it separates. A
+  section left without a revision is dropped;
+- compares the results of the two end states of each section, under the tolerance of the walk. The
+  walk folder holds them, so nothing is run. As in DeltaRecon, a model point in a period that only
+  one of the two states has is a deviation of every quantity of the stage;
+- does the same for the merged sections of the rule, in a list of their own.
+
+It stops at the first error and writes nothing then. It reads the clone of the core without network,
+through the checks of ``cut_rule.py``: the clipped clone for the development stretch, the full clone
+for a held-back one. Two things it cannot check: that no stage is missing among the walks it finds,
+and that they ran with the adapter and the DeltaRecon the list names. After a change of either that
+can move a result, walk again.
+
+The list is a JSON document. Its head names the core, the stretch, the first and the last state, the
+target length, the sections before any move, the SHA-256 of the rule, the commit of DeltaRecon and
+the commit of this repository that last changed what the list follows from (:func:`agent_commit`),
+and the ``counts`` of cases and groups. A state is given by its number, counted from the first state of
+the stretch, and its full hash. ``stages`` holds an entry per stage, also for one without a case:
+
+- ``walk_result_sha256``: the SHA-256 of ``walk.result.json``;
+- ``tolerance``: the tolerance profile of the walk; the comparison is exact for a quantity it does not
+  name;
+- ``walked``: the first and the last state of the walk; ``did_not_run``: the states between them
+  that did not run, each with the code of the reason;
+- ``moves``: every boundary that moved. Boundary ``k`` ends section ``k`` and starts the next one;
+  boundary 0 is the first state of the stretch;
+- ``dropped``: the sections and merged sections left without a revision;
+- ``counts``: the numbers of cases and groups.
+
+``cases`` holds the cases of the sections and ``merged`` those of the merged sections, which never
+count towards the threshold. Per case:
+
+- ``id``: core, stretch, stage, section and quantity; ``group``: the same without the quantity, so
+  the quantities that deviate together share it; ``sections``: the first and the last section it
+  covers;
+- ``older`` and ``newer``: the two end states, after the moves;
+- ``sum`` and ``absolute_sum``: of the differences, newer less older, over all model points and
+  periods; a model point in a period that only one of the two has counts as 0 in the other;
+- ``deviating_model_points`` and ``deviating_coordinates``: how many model points deviate, and in how
+  many coordinates, a model point in one period, where both ends have a value; ``added_coordinates``
+  and ``removed_coordinates``: how many only the newer and only the older end has;
+- ``contributing_steps``: the steps of the walk inside the section that change the quantity, each with
+  its revisions and sums. They are no answer to the case: two of them may cancel each other;
+- ``not_shown``: the revisions of the section that change a held input of this stage, whose effect on
+  it no result shows. A walk whose engine does not name them for the stage gives those that touch a
+  path of the class at all;
+- ``features``, counts alone: the revisions of the section, and the authors of the commits they bring
+  in, told apart by address; the contributing steps, and the sum of their absolute sums, which exceeds
+  the absolute sum of the case where contributions cancel; and per revision these steps carry its
+  classes, the files and lines it changes against its first parent, a renamed file counted as removed
+  and added, the commits it brings in and the characters of their messages. A revision brings in one
+  commit, a merge also those of the side line it merges.
+
+No commit message, author, file name or diff of the core enters the list, and no date: the same input
+gives the same bytes. A list that exists is never replaced: with the same bytes it is accepted,
+otherwise the script stops.
+
+For the development stretch the folders have defaults: ``runs/<core>/development`` for the walks,
+``repositories/`` for the clone and ``cases/<core>/development.json`` for the list. For a held-back
+stretch all three have to be named, the script refuses walks and a list inside the working tree, and
+it prints the number of cases and the hash of the list, nothing else.
+
+An error goes to standard error as a line that starts with ``error:``, and the exit status is not 0. It
+can name a stage, a state or a quantity, of a held-back stretch as well. The script uses the standard
+library, the ``git`` command, ``cut_rule.py`` beside it and DeltaRecon, whose own functions read and
+compare the walk; some of them are internal, so a new pin of DeltaRecon can break them. It imports
+nothing from ``cores/``.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+from dataclasses import dataclass, field
+from functools import cache
+from importlib import metadata
+from pathlib import Path
+
+import cut_rule
+from cut_rule import fail, plural
+from degelmann.deltarecon.compare import CheckedRun
+from degelmann.deltarecon.documents import (CHANGES_SCHEMA, Rejection, document_bytes, read_document, sha256_bytes,
+                                            sha256_file)
+from degelmann.deltarecon.search import read_walk_state
+from degelmann.deltarecon.walk import (LOCALISE_SCHEMA, RESULT_NAME, as_checked, closure, compare_in_memory,
+                                       exact_sums, flags)
+
+WALK_FOLDER = "walk"  # in the folder of a stage
+DID_NOT_RUN = "state_did_not_run"
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # Git knows it in every repository
+
+
+# The sections and their boundaries
+
+
+def merged_sections(count: int) -> list[tuple[int, int]]:
+    """The first and the last section of each group of merged sections, by the header of the rule: groups of
+    2, 4, 6 and so on while that is less than ``count``, then all sections once; an incomplete last group
+    is left out, and one section alone is not merged."""
+    sizes = [*range(2, count, 2), count] if count > 1 else []
+    return [((group - 1) * size + 1, group * size) for size in sizes for group in range(1, count // size + 1)]
+
+
+def moved(boundary: int, ran: list[int]) -> int:
+    """The state a boundary lies at: its own when that ran, else the next later one that ran, else the
+    nearest earlier one. ``ran`` holds the states that ran, in order."""
+    return next((state for state in ran if state >= boundary), ran[-1])
+
+
+def section_name(first: int, last: int) -> str:
+    return f"section-{first}" if first == last else f"sections-{first}-{last}"
+
+
+# The walk of one stage
+
+
+@dataclass
+class Walk:
+    """The walk of one stage. Its states are counted as the states of the stretch."""
+
+    stage: str
+    folder: Path
+    result: dict = field(repr=False)
+    classes: dict[str, list[str]] = field(repr=False)  # per revision
+    start: int  # the state of the stretch the walk starts at
+    ran: list[int]
+    values: dict[int, CheckedRun] = field(default_factory=dict, repr=False)
+
+    @property
+    def end(self) -> int:
+        return self.start + len(self.result["states"]) - 1
+
+    def state(self, number: int) -> CheckedRun:
+        """The checked result of a state that ran, read once."""
+        if number not in self.values:
+            run, _ = read_walk_state(self.folder, self.result["states"][number - self.start], values=True)
+            self.values[number] = as_checked(run)
+        return self.values[number]
+
+    def hidden(self) -> set[str]:
+        """The revisions whose effect on a held input is not shown: those the walk names for the stage, or,
+        where the engine does not tell them apart, those that touch a path of the held classes."""
+        return {revision for held in self.result["held"]
+                for revision in held.get("not_shown_for_stage", held["not_shown"])}
+
+
+def read_walk(folder: Path, states: list[str]) -> Walk:
+    """The walk of the stage ``folder`` is named after, once it passed the checks. ``states`` are the states
+    of the stretch."""
+    stage, walk_folder = folder.name, (folder / WALK_FOLDER).resolve()
+    path = walk_folder / RESULT_NAME
+    if not path.is_file():
+        fail(f"{folder} holds no walk: there is no {path}")
+    result = read_document(path, LOCALISE_SCHEMA, "walk_result")
+    if result["stage"] != stage:
+        fail(f"{folder} holds a walk of the stage {result['stage']}; the folder is named after the stage")
+    closure(walk_folder, [RESULT_NAME])
+    for end, side in (("zero", "older"), ("n", "newer")):
+        outcome = result["ends"][end]["outcome"]
+        if outcome != "reproduced":
+            fail(f"the walk of {stage} does not reproduce its {side} recorded result ({outcome}); "
+                 "no case follows from it")
+    for finding in result["findings"]:
+        if finding["code"] != DID_NOT_RUN:
+            fail(f"the walk of {stage} has a finding this script has no rule for, {finding['code']}: "
+                 f"{finding['message']}")
+    manifest = read_document(walk_folder / result["manifest"]["path"], CHANGES_SCHEMA)
+    walked = [manifest["history"]["from"], *(change["id"] for change in manifest["changes"])]
+    if walked[0] not in states:
+        fail(f"the walk of {stage} starts at {walked[0]}, which is no state of the stretch")
+    start = states.index(walked[0])
+    for number, state in enumerate(walked, start):
+        if number >= len(states):
+            fail(f"the walk of {stage} goes on after the last state of the stretch, to {state}")
+        if state != states[number]:
+            fail(f"the revisions of the walk of {stage} are not the first-parent chain of the stretch: "
+                 f"its state {number} is {state}, that of the stretch {states[number]}")
+    classes = {change["id"]: change["class"] for change in manifest["changes"]}
+    ran = [start + state["state"] for state in result["states"] if state["outcome"] == "succeeded"]
+    return Walk(stage, walk_folder, result, classes, start, ran)
+
+
+# What the list counts in the history of the core
+
+
+@cache
+def commits_between(clone: Path, older: str, newer: str) -> list[tuple[str, int]]:
+    """The commits the revisions between two states bring in, those of merged side lines included: per commit
+    the address of its author and the length of its message, without the white space at its ends."""
+    listed = cut_rule.git(clone, "log", "-z", "--no-show-signature", "--encoding=UTF-8", "--format=%ae%n%B",
+                          f"{older}..{newer}").stdout.decode("utf-8", "replace")
+    parts = [commit.partition("\n") for commit in listed.split("\0") if commit]
+    return [(address.strip().lower(), len(message.strip())) for address, _, message in parts]
+
+
+@cache
+def change_size(clone: Path, before: str, revision: str) -> tuple[int, int, int]:
+    """The files, the added and the removed lines between two states; a binary file counts as a file without
+    lines. The numbers follow from the two states alone: renames are not searched for, and no attributes are
+    read, since those of a working tree in the clone or of the user could call a text file binary."""
+    listed = cut_rule.git(clone, "-c", f"attr.tree={EMPTY_TREE}", "-c", f"core.attributesFile={os.devnull}",
+                          "diff-tree", "-r", "-z", "--numstat", "--no-renames", before, revision)
+    files = [entry.split("\t", 2) for entry in listed.stdout.decode("utf-8", "replace").split("\0") if entry]
+    added, removed = (sum(int(entry[column]) for entry in files if entry[column] != "-") for column in (0, 1))
+    return len(files), added, removed
+
+
+# The cases
+
+
+def cases_between(walk: Walk, covered: tuple[int, int], older: int, newer: int, prefix: str, states: list[str],
+                  clone: Path) -> list[dict]:
+    """The cases of ``walk`` between the states ``older`` and ``newer``, the ends of the sections ``covered``
+    after the moves: one per quantity that deviates, in the order of the stage."""
+    group = f"{prefix}/{walk.stage}/{section_name(*covered)}"
+    left, right = walk.state(older), walk.state(newer)
+    compared, rows = compare_in_memory(walk.stage, group, walk.result["tolerance"], left, right)
+    if compared["outcome"] != "compared":
+        fail(f"the end states {older} and {newer} of {group} cannot be compared: "
+             f"{compared['diagnostics'][0]['message']}")
+    names = [quantity["name"] for quantity in left.response["quantities"]]
+    revisions = states[older + 1:newer + 1]
+    # A step leads from a state that ran to the next one that ran, and both ends ran: no step crosses an end.
+    steps = [step for step in walk.result["steps"] if older <= walk.start + step["from_state"] < newer]
+    hidden = walk.hidden()
+    added, removed = (sum(entry["last_period"] - entry["first_period"] + 1 for entry in compared[side])
+                      for side in ("added", "removed"))
+    cases = []
+    for name, deviates, total, size in zip(names, flags(compared, rows, names), *exact_sums(left, right, names)):
+        if not deviates:
+            continue
+        if total is None or size is None:
+            fail(f"the sum of the differences of {group}/{name} does not fit a finite number")
+        points = [row["model_point_id"] for row in rows if row["quantity"] == name]
+        contributing = [{"revisions": step["revisions"], "sum": entry["sum"], "absolute_sum": entry["absolute_sum"]}
+                        for step in steps for entry in step["contributions"]
+                        if entry["quantity"] == name and entry["contributes"]]
+        carried = []
+        for revision in (revision for step in contributing for revision in step["revisions"]):
+            before = states[states.index(revision) - 1]
+            files, lines_added, lines_removed = change_size(clone, before, revision)
+            commits = commits_between(clone, before, revision)
+            carried.append({"revision": revision, "class": walk.classes[revision], "files": files,
+                            "lines_added": lines_added, "lines_removed": lines_removed, "commits": len(commits),
+                            "message_length": sum(length for _, length in commits)})
+        cases.append({
+            "id": f"{group}/{name}", "group": group, "stage": walk.stage, "sections": list(covered), "quantity": name,
+            "older": state_entry(older, states), "newer": state_entry(newer, states),
+            "sum": total, "absolute_sum": size,
+            "deviating_model_points": len(set(points)), "deviating_coordinates": len(points),
+            "added_coordinates": added, "removed_coordinates": removed,
+            "contributing_steps": contributing,
+            "not_shown": [revision for revision in revisions if revision in hidden],
+            "features": {
+                "revisions": len(revisions),
+                "authors": len({address for address, _ in commits_between(clone, states[older], states[newer])}),
+                "contributing_steps": len(contributing),
+                "steps_absolute_sum": math.fsum(step["absolute_sum"] for step in contributing),
+                "contributing_revisions": carried,
+            },
+        })
+    return cases
+
+
+def state_entry(number: int, states: list[str]) -> dict:
+    return {"state": number, "commit": states[number]}
+
+
+def counts(cases: list[dict], merged: list[dict]) -> dict:
+    """The numbers of cases and of groups, of the sections and of the merged sections."""
+    return {"cases": len(cases), "groups": len({case["group"] for case in cases}),
+            "merged_cases": len(merged), "merged_groups": len({case["group"] for case in merged})}
+
+
+def stage_cases(walk: Walk, spans: list[tuple[int, int]], prefix: str, states: list[str],
+                clone: Path) -> tuple[dict, list[dict], list[dict]]:
+    """The entry of a stage, its cases, and its cases over merged sections. ``spans`` are the sections of the
+    rule, before any move."""
+    boundaries = [0, *(last for _, last in spans)]
+    places = [moved(boundary, walk.ran) for boundary in boundaries]
+    dropped, found = [], ([], [])
+    sections = [(number, number) for number in range(1, len(spans) + 1)]
+    for listed, cases in zip((sections, merged_sections(len(spans))), found):
+        for first, last in listed:
+            older, newer = places[first - 1], places[last]
+            if older == newer:
+                dropped.append(section_name(first, last))
+            else:
+                cases += cases_between(walk, (first, last), older, newer, prefix, states, clone)
+    entry = {
+        "stage": walk.stage, "walk_result_sha256": sha256_file(walk.folder / RESULT_NAME),
+        "tolerance": walk.result["tolerance"],
+        "walked": {"first": state_entry(walk.start, states), "last": state_entry(walk.end, states)},
+        "did_not_run": [{**state_entry(walk.start + finding["state"], states), "code": finding["diagnostic"]["code"]}
+                        for finding in walk.result["findings"]],
+        "moves": [{"boundary": number, "from": state_entry(boundary, states), "to": state_entry(place, states)}
+                  for number, (boundary, place) in enumerate(zip(boundaries, places)) if boundary != place],
+        "dropped": dropped, "counts": counts(*found),
+    }
+    return entry, *found
+
+
+# The list
+
+
+def deltarecon_commit() -> str:
+    """The commit the installed DeltaRecon was built from, which is the pin of ``pyproject.toml`` after ``uv sync``."""
+    origin = json.loads(metadata.distribution("degelmann-deltarecon").read_text("direct_url.json") or "{}")
+    commit = origin.get("vcs_info", {}).get("commit_id")
+    if commit is None:
+        fail("the installed DeltaRecon names no commit; install the pinned one with: uv sync")
+    return commit
+
+
+def agent_commit(name: str) -> str:
+    """The commit of this repository that last changed what a list follows from: this script, the cut rule and
+    its script, and the adapter, apart from its Markdown texts. A later commit that leaves these as they are
+    gives the same list, so the list can be made again and compared after it was committed itself."""
+    paths = ["cases/case_list.py", "cases/cut_rule.py", "cases/cut_rule.toml", f"cores/{name}",
+             f":(exclude,glob)cores/{name}/**/*.md"]
+
+    def git(*arguments: str) -> str:
+        return cut_rule.git(cut_rule.WORKING_TREE, *arguments).stdout.decode("utf-8", "replace").strip()
+
+    if git("rev-parse", "--is-shallow-repository") != "false":
+        fail("the history of this repository is cut off (a shallow clone), so the commit a list names is unknown")
+    if git("status", "--porcelain", "--untracked-files=all", "--", *paths):
+        fail(f"the scripts, the rule or the adapter of {name} hold changes that are not committed; "
+             "a list names the commit it follows from, so commit them first")
+    commit = git("rev-list", "-1", "HEAD", "--", *paths)
+    if not commit:
+        fail("no commit of this repository holds the script")
+    return commit
+
+
+def case_list(name: str, core: dict, stretch: str, rule: Path, walks: Path, clone: Path) -> dict:
+    """The case list of one stretch, from the walk folders of its stages."""
+    states = cut_rule.chain(clone, name, stretch, core[stretch])
+    revisions, length = len(states) - 1, core["target_length"]
+    spans = cut_rule.sections(revisions, length)
+    cut_rule.check_sections(spans, revisions, f"{name}, {stretch}")
+    commits = {"deltarecon_agent_commit": agent_commit(name), "deltarecon_commit": deltarecon_commit()}
+    folders = sorted(path for path in walks.iterdir() if path.is_dir()) if walks.is_dir() else []
+    if not folders:
+        fail(f"{walks} holds no folder of a stage")
+    stages, cases, merged = [], [], []
+    for folder in folders:
+        try:
+            walk = read_walk(folder, states)
+            entry, found, over_merged = stage_cases(walk, spans, f"{name}/{stretch}", states, clone)
+        except Rejection as rejection:
+            fail(f"the walk in {folder} cannot be used: {rejection.message}")
+        stages.append(entry)
+        cases += found
+        merged += over_merged
+    return {
+        "document": "case_list", "core": name, "repository": core["repository"], "stretch": stretch,
+        "first": state_entry(0, states), "last": state_entry(revisions, states),
+        "target_length": length, "sections": [list(span) for span in spans],
+        "cut_rule_sha256": sha256_file(rule), **commits, "counts": counts(cases, merged),
+        "stages": stages, "cases": cases, "merged": merged,
+    }
+
+
+def write(output: Path, data: bytes) -> bool:
+    """Write the list, or accept the one that is there when it holds the same bytes; whether it was written."""
+    if os.path.lexists(output):
+        if output.is_file() and output.read_bytes() == data:
+            return False
+        fail(f"{output} exists and differs from the list these walks give; it stays as it is. Move it away to write "
+             "the new one")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("xb") as stream:
+        stream.write(data)
+    return True
+
+
+def report(entry: dict) -> list[str]:
+    """What a stage gave, in lines."""
+    def number(kind: str) -> str:
+        cases, groups = entry["counts"][f"{kind}cases"], entry["counts"][f"{kind}groups"]
+        return f"{plural(cases, 'case')} in {plural(groups, 'group')}" if cases else "no case"
+
+    lines = [f"{entry['stage']}: {number('')}; merged sections: {number('merged_')}"]
+    lines += [f"  state {state['state']} did not run: {state['code']}" for state in entry["did_not_run"]]
+    lines += [f"  boundary {move['boundary']} moved from state {move['from']['state']} to state {move['to']['state']}"
+              for move in entry["moves"]]
+    return lines + [f"  {name} dropped: no revision is left in it" for name in entry["dropped"]]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Derive the case list of a stretch from the walks over it.")
+    parser.add_argument("core", help="a core of the rule")
+    parser.add_argument("stretch", choices=cut_rule.STRETCHES)
+    parser.add_argument("--walks", type=Path, metavar="FOLDER",
+                        help="the folder that holds a folder per stage with the walk in walk/ "
+                             "(default for the development stretch: runs/<core>/development)")
+    parser.add_argument("--output", type=Path, metavar="FILE",
+                        help="the list to write (default for the development stretch: cases/<core>/development.json)")
+    parser.add_argument("--repositories", type=Path, metavar="FOLDER",
+                        help="the folder that holds the clone of the core (default for the development stretch: "
+                             "repositories/ of this repository)")
+    parser.add_argument("--rule", type=Path, default=cut_rule.RULE,
+                        help="the rule (default: cut_rule.toml beside this script)")
+    arguments = parser.parse_args(argv)
+    name, stretch, development = arguments.core, arguments.stretch, arguments.stretch == "development"
+    cores = cut_rule.load_rule(arguments.rule)
+    if name not in cores:
+        fail(f"the rule names no core {name}; it names {', '.join(cores)}")
+    walks, output, repositories = arguments.walks, arguments.output, arguments.repositories
+    if development:
+        walks = walks or cut_rule.WORKING_TREE / "runs" / name / stretch
+        output = output or cut_rule.WORKING_TREE / "cases" / name / f"{stretch}.json"
+        repositories = repositories or cut_rule.REPOSITORIES
+    elif None in (walks, output, repositories):
+        fail(f"the {stretch} stretch is held back and has no default folders; name --walks, --output and "
+             "--repositories")
+    else:
+        for path, what in ((walks, "the walks"), (output, "the case list")):
+            if cut_rule.inside(path, cut_rule.WORKING_TREE):
+                fail(f"{path} lies inside the working tree; {what} of a held-back stretch must lie outside it")
+    clone = cut_rule.open_clone(name, cores[name], arguments.rule, repositories, development)
+    document = case_list(name, cores[name], stretch, arguments.rule, walks, clone)
+    data = document_bytes(document)
+    written = write(output, data)
+    if development:
+        for entry in document["stages"]:
+            print("\n".join(report(entry)))
+        print(f"{'made' if written else 'accepted'} {output}")
+    print(f"cases: {document['counts']['cases']}")
+    print(f"SHA-256: {sha256_bytes(data)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
