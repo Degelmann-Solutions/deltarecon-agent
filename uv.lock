@@ -37,7 +37,7 @@ wheels = [
 [[package]]
 name = "degelmann-deltarecon"
 version = "0.2.0"
-source = { git = "https://github.com/Degelmann-Solutions/deltarecon?rev=7a4037b2f7ee1e8fc4ca0b3c8cda66a6d788c4e0#7a4037b2f7ee1e8fc4ca0b3c8cda66a6d788c4e0" }
+source = { git = "https://github.com/Degelmann-Solutions/deltarecon?rev=99612fd4ee39904b2178f220037fb7b4a1192018#99612fd4ee39904b2178f220037fb7b4a1192018" }
 dependencies = [
     { name = "dulwich" },
     { name = "jsonschema" },
@@ -64,7 +64,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "degelmann-deltarecon", git = "https://github.com/Degelmann-Solutions/deltarecon?rev=7a4037b2f7ee1e8fc4ca0b3c8cda66a6d788c4e0" },
+    { name = "degelmann-deltarecon", git = "https://github.com/Degelmann-Solutions/deltarecon?rev=99612fd4ee39904b2178f220037fb7b4a1192018" },
     { name = "pandas", specifier = ">=3.0.6" },
     { name = "pytest", specifier = ">=8" },
     { name = "pyyaml", specifier = ">=6" },
