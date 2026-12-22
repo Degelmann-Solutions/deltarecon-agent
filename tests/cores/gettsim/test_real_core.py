@@ -642,15 +642,16 @@ def test_the_stage_lists_are_those_of_the_first_state(real_core, stage):
 def test_the_case_list_of_a_walk_over_the_stretch(first_runs, tmp_path, monkeypatch):
     """The five values of ``gettsim_kiz`` that ``780bdae`` changes are one quantity in section 1, so they are
     one case, and one more over the merged sections. Nothing else changes a value of the stage: both have the
-    one contributing step. All 36 states run, so no boundary moves. The committed list names the hash of the
-    same walk; it holds for the commit of DeltaRecon the list names, since a new contract writes other bytes."""
+    one contributing step. A search inside the revision can select ten elements; the eleventh is the table the
+    walk holds. All 36 states run, so no boundary moves. The committed list names the hash of the same walk; it
+    holds for the commit of DeltaRecon the list names, since a new contract writes other bytes."""
     walks, output = tmp_path / "walks", tmp_path / "list.json"
     folder, recorded = walks / "gettsim_kiz", first_runs / "kiz" / "first" / "run-record.json"
     assert command("regression", recorded, "--revision", LAST, "--label", "last", "--output", folder / "last") == 1
     assert command("walk", recorded, folder / "last" / "run" / "run-record.json", "--output", folder / "walk") == 0
     # The list names a commit of this repository, whose working tree may hold changes during a test.
     monkeypatch.setattr(case_list, "agent_commit", lambda name: "0" * 40)
-    assert case_list.main(["gettsim", "development", "--walks", str(walks), "--output", str(output)]) == 0
+    assert case_list.main(["gettsim", "development", *ENGINE, "--walks", str(walks), "--output", str(output)]) == 0
     listed = stored(output)
     (stage,), (case,), (merged,) = listed["stages"], listed["cases"], listed["merged"]
     assert (stage["did_not_run"], stage["moves"], stage["dropped"]) == ([], [], [])
@@ -663,6 +664,7 @@ def test_the_case_list_of_a_walk_over_the_stretch(first_runs, tmp_path, monkeypa
         (step,) = entry["contributing_steps"]
         assert [revision[:7] for revision in step["revisions"]] == ["780bdae"]
         assert step["sum"] == entry["sum"] and step["absolute_sum"] == entry["absolute_sum"]
+        assert [carried["elements"] for carried in entry["features"]["contributing_revisions"]] == [10]
     assert [revision[:7] for revision in merged["not_shown"]] == TABLE_REVISIONS["gettsim_kiz"]
     committed = stored(COMMITTED_LIST)
     (walked,) = [entry for entry in committed["stages"] if entry["stage"] == "gettsim_kiz"]

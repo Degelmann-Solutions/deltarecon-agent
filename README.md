@@ -208,7 +208,8 @@ of the walk result, and a case list names each walk result by hash, so a walk th
 with a list keeps them as they are here. With all stages walked:
 
 ```
-uv run python cases/case_list.py gettsim development
+uv run python cases/case_list.py gettsim development \
+    --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
 uv run python cases/case_clones.py cases/gettsim/development.json
 ```
 
@@ -221,6 +222,12 @@ change the quantity, the revisions that change the input data the walk holds, wh
 shows, and features that are counts alone. The steps are not the answer to a case: two of them may
 cancel each other. No commit message, author, file name or diff of a core enters the list. The
 module text of the script describes every member.
+
+One feature is the number of elements of each contributing revision: the changes inside it that a
+search can select, without those of the input data the walk holds. It says how much there is to
+search inside the revision, as the number of revisions does for the section. To count them the script
+asks the adapter which files the revision changes; that is why it takes `--engine` and
+`--engine-path` like the commands of DeltaRecon.
 
 [cases/gettsim/development.json](cases/gettsim/development.json) is the list of the development
 stretch of GETTSIM. It holds one case: in the first of the two sections one quantity of one of the

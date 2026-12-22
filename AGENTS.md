@@ -65,7 +65,7 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
 | Full clone of a core, for the full check of the cut rule | `../deltarecon-cores-clones/`, outside the working tree | no |
 | Pinned environment of a core | `/environments/` | no |
 | Cut rule (the commits that bound each stretch of a core), the script that checks it, the script that makes the clipped clones, the script that derives a case list from the walks over a stretch, and the script that makes the clones of the cases | `cases/` | yes |
-| Case list of a development stretch, `development.json`: `uv run python cases/case_list.py <core> development` | `cases/<core>/` | yes |
+| Case list of a development stretch, `development.json`: `uv run python cases/case_list.py <core> development --engine <module>:<class> --engine-path cores/<core>` | `cases/<core>/` | yes |
 | Output of a development stretch: walk folders and runs | `runs/<core>/development/<stage>/` | no, only the hash of each walk result, in the case list |
 | Clones for the development cases, one per state at which a case ends: `uv run python cases/case_clones.py cases/<core>/development.json` | `/case-clones/` | no |
 | Case lists of the held-back sets | outside the working tree | no, only the hash of each list |

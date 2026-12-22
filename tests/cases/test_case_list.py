@@ -27,10 +27,13 @@ from pathlib import Path
 import pytest
 
 from degelmann.deltarecon.__main__ import main as deltarecon
+from degelmann.deltarecon.engine_selection import engine_class
+from degelmann.deltarecon.protocol import ChangedFile, RevisionFiles
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CASES = ROOT / "cases"
+ENGINE = ["--engine", "small_core:SmallCore", "--engine-path", str(HERE)]
 
 
 def load(name: str, path: Path):
@@ -150,7 +153,7 @@ def rule_text(states: dict[str, str], target_length: int = 4) -> str:
 
 def walk(repositories: Path, folder: Path, stage: str, first: str, last: str, *options: str) -> None:
     """The four commands of the README for one stage, the walk with ``options``."""
-    engine = ["--engine", "small_core:SmallCore", "--engine-path", str(HERE), "--repositories", str(repositories)]
+    engine = [*ENGINE, "--repositories", str(repositories)]
     request, recorded = str(folder / "first" / "request.json"), str(folder / "first" / "run-record.json")
     for command in (["request", "--revision", first, "--stage", stage, "--label", "first", "--run-id", f"{stage}-first",
                      "--output", request],
@@ -235,7 +238,7 @@ def rule(small, tmp_path) -> Path:
 def arguments(small: Small, rule: Path, output: Path, core: str = "small", stretch: str = "development",
               walks: Path | None = None, repositories: Path | None = None) -> list[str]:
     development = stretch == "development"
-    return [core, stretch, "--rule", str(rule), "--output", str(output),
+    return [core, stretch, *ENGINE, "--rule", str(rule), "--output", str(output),
             "--walks", str(walks or (small.walks if development else small.held_back)),
             "--repositories", str(repositories or (small.clipped if development else small.full))]
 
@@ -416,18 +419,42 @@ def test_the_features_are_counts_of_the_walk_and_of_the_history(listed, small):
     assert features == {
         "revisions": 5, "authors": 4, "contributing_steps": 2, "steps_absolute_sum": 24.0,
         "contributing_revisions": [
-            {"revision": small["m2"], "class": ["code"], "files": 1, "lines_added": 1, "lines_removed": 1,
-             "commits": 1, "message_length": 16},
-            {"revision": small["m4"], "class": ["code"], "files": 2, "lines_added": 2, "lines_removed": 2,
-             "commits": 1, "message_length": 20},
-            {"revision": small["m5"], "class": ["code"], "files": 3, "lines_added": 5, "lines_removed": 5,
-             "commits": 1, "message_length": len(MAIN_LINE["m5"][1])}]}
+            {"revision": small["m2"], "class": ["code"], "elements": 1, "files": 1, "lines_added": 1,
+             "lines_removed": 1, "commits": 1, "message_length": 16},
+            {"revision": small["m4"], "class": ["code"], "elements": 1, "files": 2, "lines_added": 2,
+             "lines_removed": 2, "commits": 1, "message_length": 20},
+            {"revision": small["m5"], "class": ["code"], "elements": 1, "files": 3, "lines_added": 5,
+             "lines_removed": 5, "commits": 1, "message_length": len(MAIN_LINE["m5"][1])}]}
     (merge,) = case(listed["cases"], "alpha/section-1/premium")["features"]["contributing_revisions"]
-    assert merge == {"revision": small["m3"], "class": ["code"], "files": 2, "lines_added": 4, "lines_removed": 1,
-                     "commits": 3, "message_length": len("Merge the premium" "Change the premium" "Add a text")}
+    assert merge == {"revision": small["m3"], "class": ["code"], "elements": 1, "files": 2, "lines_added": 4,
+                     "lines_removed": 1, "commits": 3,
+                     "message_length": len("Merge the premium" "Change the premium" "Add a text")}
     binary = case(listed["merged"], "alpha/sections-1-2/claims")["features"]["contributing_revisions"][3]
-    assert binary == {"revision": small["m6"], "class": ["code"], "files": 2, "lines_added": 1, "lines_removed": 1,
-                      "commits": 1, "message_length": 26}
+    assert binary == {"revision": small["m6"], "class": ["code"], "elements": 1, "files": 2, "lines_added": 1,
+                      "lines_removed": 1, "commits": 1, "message_length": 26}
+
+
+def test_the_elements_are_the_changes_a_search_inside_the_revision_can_select():
+    """Two places of a file of code and an added file of parameters; the table is of the class the walk holds."""
+    before = [f"{number}\n" for number in range(30)]
+    after = ["first\n", *before[1:-1], "last\n"]
+    files = (ChangedFile("core.py", "code", "".join(before).encode(), "".join(after).encode()),
+             ChangedFile("rates.yaml", "parameter", None, b"1\n"), ChangedFile("points.csv", "data", b"1\n", b"2\n"))
+
+    class Engine:
+        realisations = {"revision_element"}
+
+        def revision_files(self, *asked):
+            assert asked == ("alpha", "revision", Path("clones"))
+            return RevisionFiles("git", "before", "revision", files, ("text.txt",))
+
+    def counted(*held: str) -> int:
+        result = {"held": [{"kind": "input_data", "classes": list(held)}] if held else []}
+        return case_list.Walk("alpha", Path("walk"), result, {}, 0, [], Engine(), Path("clones")).elements("revision")
+
+    assert (counted("data"), counted()) == (3, 4)
+    files = ()  # a revision of a step that changes no file the stage uses
+    assert counted("data") == 0
 
 
 def test_the_counted_lines_do_not_depend_on_a_working_tree(tmp_path):
@@ -554,7 +581,7 @@ def test_the_folders_of_a_development_stretch_have_defaults(small, rule, tree, m
     (tree / "runs" / "small").mkdir(parents=True)
     (tree / "runs" / "small" / "development").symlink_to(small.walks)
     (tree / "repositories").symlink_to(small.clipped)
-    assert case_list.main(["small", "development"]) == 0
+    assert case_list.main(["small", "development", *ENGINE]) == 0
     assert json.loads((tree / "cases" / "small" / "development.json").read_text("utf-8"))["counts"]["cases"] == 5
 
 
@@ -675,6 +702,21 @@ def test_the_clone_passes_the_checks_of_the_cut_rule(small, rule, tmp_path):
     assert "holds history after the last development state" in message
 
 
+def test_the_adapter_has_to_be_the_one_of_the_walks(small, rule, tmp_path, monkeypatch):
+    command = arguments(small, rule, tmp_path / "list.json")
+    unknown = ["nothing:Nothing" if argument == "small_core:SmallCore" else argument for argument in command]
+    assert failure(unknown).startswith("error: the engine 'nothing:Nothing' cannot be loaded: ")
+    engine = engine_class("small_core:SmallCore", str(HERE))
+    with monkeypatch.context() as patched:
+        patched.delitem(engine.stages, "beta")
+        assert failure(command) == ("error: the engine SmallCore has no stage beta; name the adapter the walks ran on "
+                                    "with --engine and --engine-path")
+    monkeypatch.delattr(engine, "revision_files")
+    assert failure(command).startswith(f"error: the elements of the revision {small['m2']} cannot be counted for "
+                                       "alpha: the engine does not split a revision into elements")
+    assert not (tmp_path / "list.json").exists()
+
+
 def test_an_unknown_core_is_an_error(small, rule, tmp_path):
     assert failure(arguments(small, rule, tmp_path / "list.json", core="other")) == (
         "error: the rule names no core other; it names small, fork")
@@ -715,5 +757,6 @@ def test_the_script_imports_the_standard_library_the_cut_rule_and_deltarecon_alo
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             found.add(node.module)
-    deltarecon_modules = {f"degelmann.deltarecon.{name}" for name in ("compare", "documents", "search", "walk")}
+    deltarecon_modules = {f"degelmann.deltarecon.{name}" for name in (
+        "compare", "derive", "documents", "elements", "engine_selection", "protocol", "search", "walk")}
     assert found - set(sys.stdlib_module_names) - {"__future__"} == {"cut_rule", *deltarecon_modules}

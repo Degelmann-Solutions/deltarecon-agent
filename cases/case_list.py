@@ -1,7 +1,7 @@
 """Derive the case list of a stretch from the walks over it.
 
-    uv run python cases/case_list.py <core> <stretch> [--walks FOLDER] [--output FILE]
-        [--repositories FOLDER] [--rule FILE]
+    uv run python cases/case_list.py <core> <stretch> --engine MODULE:CLASS [--engine-path FOLDER]
+        [--walks FOLDER] [--output FILE] [--repositories FOLDER] [--rule FILE]
 
 A walk of DeltaRecon runs one stage of a core on every state of a stretch. This script reads one
 walk per stage, cuts the stretch into sections by the cut rule ``cut_rule.toml`` beside it, and
@@ -66,9 +66,11 @@ count towards the threshold. Per case:
 - ``features``, counts alone: the revisions of the section, and the authors of the commits they bring
   in, told apart by address; the contributing steps, and the sum of their absolute sums, which exceeds
   the absolute sum of the case where contributions cancel; and per revision these steps carry its
-  classes, the files and lines it changes against its first parent, a renamed file counted as removed
-  and added, the commits it brings in and the characters of their messages. A revision brings in one
-  commit, a merge also those of the side line it merges.
+  classes, its elements, the files and lines it changes against its first parent, a renamed file counted
+  as removed and added, the commits it brings in and the characters of their messages. A revision
+  brings in one commit, a merge also those of the side line it merges. The elements are the changes a
+  search inside the revision can select: those DeltaRecon cuts the files of the stage into, without
+  those of a class the walk holds. Files and lines count tests and texts too, elements do not.
 
 No commit message, author, file name or diff of the core enters the list, and no date: the same input
 gives the same bytes. A list that exists is never replaced: with the same bytes it is accepted,
@@ -79,11 +81,15 @@ For the development stretch the folders have defaults: ``runs/<core>/development
 stretch all three have to be named, the script refuses walks and a list inside the working tree, and
 it prints the number of cases and the hash of the list, nothing else.
 
+``--engine`` and ``--engine-path`` name the adapter the walks ran on, as on the commands of DeltaRecon,
+and have the same defaults. The script asks it for the files a contributing revision changes, to count
+the elements, and runs nothing with it.
+
 An error goes to standard error as a line that starts with ``error:``, and the exit status is not 0. It
 can name a stage, a state or a quantity, of a held-back stretch as well. The script uses the standard
-library, the ``git`` command, ``cut_rule.py`` beside it and DeltaRecon, whose own functions read and
-compare the walk; some of them are internal, so a new pin of DeltaRecon can break them. It imports
-nothing from ``cores/``.
+library, the ``git`` command, ``cut_rule.py`` beside it and DeltaRecon, whose own functions load the
+adapter, read and compare the walk, and cut a revision into elements; some of them are internal, so a
+new pin of DeltaRecon can break them. The script itself imports nothing from ``cores/``.
 """
 from __future__ import annotations
 
@@ -100,8 +106,12 @@ from pathlib import Path
 import cut_rule
 from cut_rule import fail, plural
 from degelmann.deltarecon.compare import CheckedRun
+from degelmann.deltarecon.derive import splitter
 from degelmann.deltarecon.documents import (CHANGES_SCHEMA, Rejection, document_bytes, read_document, sha256_bytes,
                                             sha256_file)
+from degelmann.deltarecon.elements import split
+from degelmann.deltarecon.engine_selection import engine_class
+from degelmann.deltarecon.protocol import Engine, UsageError
 from degelmann.deltarecon.search import read_walk_state
 from degelmann.deltarecon.walk import (LOCALISE_SCHEMA, RESULT_NAME, as_checked, closure, compare_in_memory,
                                        exact_sums, flags)
@@ -145,7 +155,10 @@ class Walk:
     classes: dict[str, list[str]] = field(repr=False)  # per revision
     start: int  # the state of the stretch the walk starts at
     ran: list[int]
+    engine: Engine = field(repr=False)
+    repositories: Path  # the folder the engine finds the clone of the core in
     values: dict[int, CheckedRun] = field(default_factory=dict, repr=False)
+    counted: dict[str, int] = field(default_factory=dict, repr=False)
 
     @property
     def end(self) -> int:
@@ -164,10 +177,22 @@ class Walk:
         return {revision for held in self.result["held"]
                 for revision in held.get("not_shown_for_stage", held["not_shown"])}
 
+    def elements(self, revision: str) -> int:
+        """The number of elements of a revision a search inside it can select, counted once: those DeltaRecon cuts
+        its files of this stage into, without those of a held class, which an isolation leaves out as well."""
+        if revision not in self.counted:
+            held = {name for entry in self.result["held"] for name in entry["classes"]}
+            try:
+                elements = split(splitter(self.engine)(self.stage, revision, self.repositories))
+            except (Rejection, UsageError) as error:
+                fail(f"the elements of the revision {revision} cannot be counted for {self.stage}: {error}")
+            self.counted[revision] = sum(element["class"] not in held for element in elements)
+        return self.counted[revision]
 
-def read_walk(folder: Path, states: list[str]) -> Walk:
+
+def read_walk(folder: Path, states: list[str], engine: Engine, repositories: Path) -> Walk:
     """The walk of the stage ``folder`` is named after, once it passed the checks. ``states`` are the states
-    of the stretch."""
+    of the stretch, ``engine`` is the adapter, and ``repositories`` the folder it finds the clone in."""
     stage, walk_folder = folder.name, (folder / WALK_FOLDER).resolve()
     path = walk_folder / RESULT_NAME
     if not path.is_file():
@@ -175,6 +200,9 @@ def read_walk(folder: Path, states: list[str]) -> Walk:
     result = read_document(path, LOCALISE_SCHEMA, "walk_result")
     if result["stage"] != stage:
         fail(f"{folder} holds a walk of the stage {result['stage']}; the folder is named after the stage")
+    if stage not in engine.stages:
+        fail(f"the engine {type(engine).__name__} has no stage {stage}; name the adapter the walks ran on with "
+             "--engine and --engine-path")
     closure(walk_folder, [RESULT_NAME])
     for end, side in (("zero", "older"), ("n", "newer")):
         outcome = result["ends"][end]["outcome"]
@@ -198,7 +226,7 @@ def read_walk(folder: Path, states: list[str]) -> Walk:
                  f"its state {number} is {state}, that of the stretch {states[number]}")
     classes = {change["id"]: change["class"] for change in manifest["changes"]}
     ran = [start + state["state"] for state in result["states"] if state["outcome"] == "succeeded"]
-    return Walk(stage, walk_folder, result, classes, start, ran)
+    return Walk(stage, walk_folder, result, classes, start, ran, engine, repositories)
 
 
 # What the list counts in the history of the core
@@ -261,7 +289,8 @@ def cases_between(walk: Walk, covered: tuple[int, int], older: int, newer: int, 
             before = states[states.index(revision) - 1]
             files, lines_added, lines_removed = change_size(clone, before, revision)
             commits = commits_between(clone, before, revision)
-            carried.append({"revision": revision, "class": walk.classes[revision], "files": files,
+            carried.append({"revision": revision, "class": walk.classes[revision],
+                            "elements": walk.elements(revision), "files": files,
                             "lines_added": lines_added, "lines_removed": lines_removed, "commits": len(commits),
                             "message_length": sum(length for _, length in commits)})
         cases.append({
@@ -354,7 +383,8 @@ def agent_commit(name: str) -> str:
     return commit
 
 
-def case_list(name: str, core: dict, stretch: str, rule: Path, walks: Path, clone: Path) -> dict:
+def case_list(name: str, core: dict, stretch: str, rule: Path, walks: Path, clone: Path, engine: Engine,
+              repositories: Path) -> dict:
     """The case list of one stretch, from the walk folders of its stages."""
     states = cut_rule.chain(clone, name, stretch, core[stretch])
     revisions, length = len(states) - 1, core["target_length"]
@@ -367,7 +397,7 @@ def case_list(name: str, core: dict, stretch: str, rule: Path, walks: Path, clon
     stages, cases, merged = [], [], []
     for folder in folders:
         try:
-            walk = read_walk(folder, states)
+            walk = read_walk(folder, states, engine, repositories)
             entry, found, over_merged = stage_cases(walk, spans, f"{name}/{stretch}", states, clone)
         except Rejection as rejection:
             fail(f"the walk in {folder} cannot be used: {rejection.message}")
@@ -413,6 +443,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Derive the case list of a stretch from the walks over it.")
     parser.add_argument("core", help="a core of the rule")
     parser.add_argument("stretch", choices=cut_rule.STRETCHES)
+    parser.add_argument("--engine", metavar="MODULE:CLASS",
+                        help="the adapter the walks ran on, as on the commands of DeltaRecon, with the same default")
+    parser.add_argument("--engine-path", metavar="FOLDER",
+                        help="the folder that holds the module of the adapter, as on the commands of DeltaRecon")
     parser.add_argument("--walks", type=Path, metavar="FOLDER",
                         help="the folder that holds a folder per stage with the walk in walk/ "
                              "(default for the development stretch: runs/<core>/development)")
@@ -441,7 +475,12 @@ def main(argv: list[str] | None = None) -> int:
             if cut_rule.inside(path, cut_rule.WORKING_TREE):
                 fail(f"{path} lies inside the working tree; {what} of a held-back stretch must lie outside it")
     clone = cut_rule.open_clone(name, cores[name], arguments.rule, repositories, development)
-    document = case_list(name, cores[name], stretch, arguments.rule, walks, clone)
+    try:
+        engine = engine_class(arguments.engine, arguments.engine_path)()
+    except UsageError as error:
+        fail(str(error))
+    document = case_list(name, cores[name], stretch, arguments.rule, walks, clone, engine,
+                         engine.repositories_folder(repositories))
     data = document_bytes(document)
     written = write(output, data)
     if development:

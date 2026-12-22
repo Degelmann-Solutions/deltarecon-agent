@@ -11,7 +11,8 @@ The core is a Git repository that ``test_case_list.py`` writes. Its stages are t
 - any other file, without a class.
 
 The engine reads the clone ``small`` in the folder ``--repositories`` names. It uses the protocol
-of DeltaRecon alone, and the first parents of the history are its main line.
+of DeltaRecon alone, and the first parents of the history are its main line. It names the files of a
+revision, so that the list can count its elements; it runs no state with a part of them.
 """
 from __future__ import annotations
 
@@ -21,7 +22,8 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 
-from degelmann.deltarecon.protocol import DomainReference, History, ModelPointFailure, Revision, StageDeclaration
+from degelmann.deltarecon.protocol import (ChangedFile, DomainReference, History, ModelPointFailure, Revision,
+                                           RevisionFiles, StageDeclaration)
 
 CLONE = "small"
 QUANTITIES = {"alpha": ("claims", "premium"), "beta": ("reserve",), "gamma": ("cost",)}
@@ -60,7 +62,7 @@ class Session:
 class SmallCore:
     stages = {stage: StageDeclaration(DomainReference(f"small/{stage}", "1"), names)
               for stage, names in QUANTITIES.items()}
-    realisations = frozenset({"revision"})
+    realisations = frozenset({"revision", "revision_element"})
     determines = frozenset({"code_state", "input_data"})
     holdable = {"input_data": frozenset({"data"})}
 
@@ -109,6 +111,15 @@ class SmallCore:
                                    frozenset(CLASSES[name] for name in files & CLASSES.keys()))
                           for revision, files in self._touched(older, newer, repositories).items())
         return History("git", self._state(older, "code_state"), self._state(newer, "code_state"), revisions)
+
+    def revision_files(self, stage, revision, repositories):
+        before = git(repositories, "rev-parse", "--verify", f"{revision}^1").strip()
+        touched = git(repositories, "diff-tree", "-r", "--name-only", before, revision).splitlines()
+        used = [name for name in touched if name in ("points.csv", f"{stage}.json")]
+        old, new = ([git(repositories, "show", f"{state}:{name}").encode("utf-8") for name in used]
+                    for state in (before, revision))
+        return RevisionFiles("git", before, revision, tuple(map(ChangedFile, used, map(CLASSES.get, used), old, new)),
+                             tuple(name for name in touched if name not in used))
 
     def stage_classes(self, stage, older, newer, repositories):
         return {revision: frozenset(CLASSES[name] for name in files & {"points.csv", f"{stage}.json"})
