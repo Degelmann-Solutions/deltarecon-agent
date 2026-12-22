@@ -80,6 +80,15 @@ def test_every_case_deviates_between_its_two_end_states(committed):
     assert len(ids) == len(set(ids))
 
 
+def test_a_search_can_select_elements_in_every_contributing_step(committed):
+    """A step changes a result while the inputs are held, so a revision of it has an element that is not held."""
+    _, document = committed
+    for case in (*document["cases"], *document["merged"]):
+        elements = {entry["revision"]: entry["elements"] for entry in case["features"]["contributing_revisions"]}
+        for step in case["contributing_steps"]:
+            assert sum(elements[revision] for revision in step["revisions"]) > 0
+
+
 def test_the_numbers_of_a_list_are_those_of_its_cases(committed):
     _, document = committed
     assert document["counts"] == case_list.counts(document["cases"], document["merged"])
