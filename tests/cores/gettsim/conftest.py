@@ -38,15 +38,17 @@ basis; ``r6`` renames the housing benefit table; ``r7`` writes documentation and
 class); ``r8`` merges the branch ``side``, whose one commit adds a comment to the parameters.
 Beside it: ``broken_year``, whose core raises for 2011; ``broken_policy``, whose policy
 environment cannot be set up for 2011 and says so in a message of several lines; and
-``broken_value``, whose core returns a value that is not a number for person 3. Two more
+``broken_value``, whose core returns a value that is not a number for person 3. Three more
 branches from ``r0`` hold revisions to split: on the branch ``parts``, ``ready`` adds the
 supplement ``extra_old.py``, and ``parts`` raises the rate (parameter), doubles the factor and
 sets the offset (two hunks of code), adds the supplement ``extra_new.py`` and deletes the old one
 (two modules), changes and extends the child benefit table (data), makes ``standin.py``
 executable (its mode alone) and writes documentation and a test (no class); each element moves a
-value of its own. ``moved`` renames the housing benefit table and raises a rent in it. The branch
-``repeated`` holds person 1 of 2010 twice in the child benefit table, so the stand-in fails the
-model points of 2010 there.
+value of its own. ``moved`` renames the housing benefit table and raises a rent in it. ``renamed``
+raises the rate (parameter), sets the offset, and renames ``FACTOR`` in the module that sets it and
+in the two lines of ``standin.py`` that read it (three hunks of code): a part of the new name fails
+in the core, and all of it moves no value. The branch ``repeated`` holds person 1 of 2010 twice in
+the child benefit table, so the stand-in fails the model points of 2010 there.
 """
 from __future__ import annotations
 
@@ -226,6 +228,7 @@ class Spec:
     housing: int = 0                              # 1: a rent of the housing benefit table is raised
     executable: bool = False                      # the module standin.py is executable
     repeated: bool = False                        # the child benefit table holds its first row twice
+    factor_name: str = "FACTOR"                   # the name of the constant FACTOR in the code
 
     def name(self, name: str) -> str:
         for old, new in self.renames:
@@ -255,6 +258,7 @@ SPECS = {
                   executable=True),
     "moved": Spec(files=(HOUSING_TABLE,), housing=1),
     "repeated": Spec(repeated=True),
+    "renamed": Spec(rate=3, offset=OFFSET, factor_name="MULTIPLIER"),
 }
 MAIN_LINE = ("r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8")
 MESSAGES = {
@@ -267,6 +271,7 @@ MESSAGES = {
     "parts": "Raise the rate and the factor, set the offset, replace the supplement, extend the child benefit table",
     "moved": "Rename the housing benefit table and raise a rent",
     "repeated": "Repeat the first person of 2010 in the child benefit table",
+    "renamed": "Raise the rate, set the offset and rename the factor",
 }
 
 
@@ -326,8 +331,9 @@ def write_state(folder: Path, spec: Spec) -> None:
             file = new if file == old else file
         (package / "tests" / "test_data" / file).write_text(table_text(stage, spec), "utf-8")
     (package / "__init__.py").write_text(INIT, "utf-8")
-    (package / "standin.py").write_text(STANDIN, "utf-8")
-    (package / "formula.py").write_text(f"FACTOR = {spec.factor}\n{FILLER}OFFSET = {spec.offset}\n", "utf-8")
+    (package / "standin.py").write_text(STANDIN.replace("FACTOR", spec.factor_name), "utf-8")
+    (package / "formula.py").write_text(
+        f"{spec.factor_name} = {spec.factor}\n{FILLER}OFFSET = {spec.offset}\n", "utf-8")
     (package / "names.py").write_text(
         f"COLUMNS = {sorted(spec.name(name) for name in columns)!r}\n{FILLER}"
         f"TARGETS = {[spec.name(name) for name in TARGET_ORDER]!r}\n", "utf-8")
@@ -456,7 +462,8 @@ def build(root: Path) -> Standin:
     for name in ("broken_year", "broken_policy", "broken_value"):
         git(clone, "checkout", "--quiet", "-b", name, revisions["r0"])
         commit(name)
-    for branch, names in (("parts", ("ready", "parts")), ("moved", ("moved",)), ("repeated", ("repeated",))):
+    for branch, names in (("parts", ("ready", "parts")), ("moved", ("moved",)), ("repeated", ("repeated",)),
+                          ("renamed", ("renamed",))):
         git(clone, "checkout", "--quiet", "-b", branch, revisions["r0"])
         for name in names:
             commit(name)

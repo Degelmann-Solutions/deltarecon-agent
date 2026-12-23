@@ -10,7 +10,8 @@ The behaviours of the adapter, each with the tests that hold it:
   uses: ``test_the_classes_a_revision_changes_for_a_stage``,
   ``test_the_classes_of_a_stage_are_those_of_its_files``,
   ``test_the_classes_of_a_stage_refuse_what_the_history_refuses``
-- the search within a revision: ``test_an_isolation_finds_the_elements_that_move_a_value``
+- the search within a revision: ``test_an_isolation_finds_the_elements_that_move_a_value``,
+  ``test_an_isolation_leaves_out_a_rename_that_runs_only_as_a_whole``
 - a subset: ``test_a_subset_run_returns_the_values_of_the_full_run``
 - a foreign or unknown revision: ``test_a_revision_of_another_source_is_rejected``,
   ``test_an_unknown_revision_is_rejected``, ``test_an_enabled_revision_the_clone_lacks_does_not_apply``
@@ -1042,32 +1043,59 @@ def test_a_mixed_or_faulty_set_of_elements_is_refused(standin, scratch):
     assert list(scratch.iterdir()) == []  # nothing was restored
 
 
+def walked(standin, deltarecon, folder: Path, last: str) -> Path:
+    """The folder of a walk of the child benefit from ``r0`` to the state ``last``, on the table of ``r0``."""
+    older = recorded(deltarecon, folder / "first", CHILD_BENEFIT, standin.revisions["r0"])
+    deltarecon("regression", older, "--revision", standin.revisions[last], "--output", folder / "last")
+    assert deltarecon("walk", older, folder / "last" / "run" / "run-record.json", "--output", folder / "walk") == 0
+    return folder / "walk"
+
+
 def test_an_isolation_finds_the_elements_that_move_a_value(standin, deltarecon, tmp_path, capsys):
     """``isolate`` on a walk that holds the table: every element of ``parts`` but the one of the table
-    moves a value, so all of them are selected, and the table element is left out and named. A
-    revision that moves no value, the renames of ``r4``, is refused, and nothing is written."""
-    stage = CHILD_BENEFIT
-    for name, last in (("parts", "parts"), ("renames", "r4")):
-        older = recorded(deltarecon, tmp_path / name / "first", stage, standin.revisions["r0"])
-        deltarecon("regression", older, "--revision", standin.revisions[last], "--output", tmp_path / name / "last")
-        assert deltarecon("walk", older, tmp_path / name / "last" / "run" / "run-record.json", "--output",
-                          tmp_path / name / "walk") == 0
-    changes = split_up(standin, stage, "parts")
+    moves a value, so all of them are selected, and the table element is left out and named. The two
+    supplements set one name, so they are also judged together. A revision that moves no value, the
+    renames of ``r4``, is refused, and nothing is written."""
+    changes = split_up(standin, CHILD_BENEFIT, "parts")
     table = element(changes, table_path("test_dfs_kindergeld.csv"))["id"]
-    output = tmp_path / "isolation"
-    assert deltarecon("isolate", tmp_path / "parts" / "walk", "--revision", standin.revisions["parts"], "--output",
-                      output) == 0
+    walk, output = walked(standin, deltarecon, tmp_path / "parts", "parts"), tmp_path / "isolation"
+    assert deltarecon("isolate", walk, "--revision", standin.revisions["parts"], "--output", output) == 0
     result = stored(output / "isolate.result.json")
     assert result["selected"] == [change["id"] for change in changes if change["id"] != table]
     assert len(result["selected"]) == 5
     assert result["held"] == [{"kind": "input_data", "classes": ["data"], "elements": [table]}]
     assert all(run["outcome"] == "succeeded" for run in result["runs"])
+    supplements = [element(changes, path)["id"] for path in (NEW_MODULE, OLD_MODULE)]
+    assert [entry["elements"] for entry in result["without_groups"]] == [
+        supplements, *([identifier] for identifier in result["selected"] if identifier not in supplements)]
+    assert not any(entry["reproduces"] for entry in result["without_groups"])
+    walk, refused = walked(standin, deltarecon, tmp_path / "renames", "r4"), tmp_path / "refused"
     capsys.readouterr()
-    refused = tmp_path / "refused"
-    assert deltarecon("isolate", tmp_path / "renames" / "walk", "--revision", standin.revisions["r4"], "--output",
-                      refused) == 1
+    assert deltarecon("isolate", walk, "--revision", standin.revisions["r4"], "--output", refused) == 1
     assert "no_deviation" in capsys.readouterr().out
     assert not refused.exists()
+
+
+def test_an_isolation_leaves_out_a_rename_that_runs_only_as_a_whole(standin, deltarecon, tmp_path):
+    """``renamed`` moves a value in two places and renames a constant in three, over two files. Without any
+    one of the three the core fails, so none can be left out alone; ``isolate`` leaves the three out
+    together, as the elements that share the name. A module that cannot be imported ends a run with an
+    error, a name the core lacks when it computes fails the model points: the isolation goes on after both."""
+    changes = split_up(standin, CHILD_BENEFIT, "renamed")
+    rename = [element(changes, path, number)["id"]
+              for path, number in ((FORMULA, 1), ("gettsim/standin.py", 1), ("gettsim/standin.py", 2))]
+    moving = [element(changes, path, number)["id"] for path, number in ((FORMULA, 2), (PARAMETERS, 1))]
+    everything = [change["id"] for change in changes]
+    assert sorted(everything) == sorted(rename + moving)
+    walk, output = walked(standin, deltarecon, tmp_path, "renamed"), tmp_path / "isolation"
+    assert deltarecon("isolate", walk, "--revision", standin.revisions["renamed"], "--output", output) == 0
+    result = stored(output / "isolate.result.json")
+    outcomes = {tuple(run["elements"]): run["outcome"] for run in result["runs"]}
+    assert [outcomes[tuple(other for other in everything if other != place)] for place in rename] == [
+        "error", "error", "failed"]
+    assert result["selected"] == moving
+    assert [(entry["elements"], entry["reproduces"]) for entry in result["without_groups"]] == [
+        ([identifier], False) for identifier in moving]
 
 
 def test_a_subset_run_is_replayed_exactly(standin, deltarecon, tmp_path):

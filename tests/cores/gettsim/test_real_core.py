@@ -27,7 +27,7 @@ The acceptance of the model point tables, by test:
   exit status 0 and writes the same bytes twice; no attribute of a breakdown is pinned:
   ``test_a_breakdown_of_each_comparison_to_the_last_state``.
 
-The acceptance under contract 3.5 of DeltaRecon, by test:
+The acceptance under contract 3.6 of DeltaRecon, by test:
 
 - the revisions of the development stretch that change what a stage uses, for every stage, are
   those whose files ``revision_files`` gives: ``test_the_classes_of_the_development_stretch``;
@@ -35,7 +35,8 @@ The acceptance under contract 3.5 of DeltaRecon, by test:
   model point tables for a run without them: ``test_the_repeated_rows_of_a_real_table_are_left_out``;
 - ``search`` finds the one revision that moves a value on the inputs of the first state, and
   ``isolate`` selects elements of it that reproduce the change and no longer do without any one of
-  them: ``test_a_search_and_an_isolation_name_the_elements_of_the_deviation``.
+  them or any one of their groups, the elements over all files that share an identifier:
+  ``test_a_search_and_an_isolation_name_the_elements_of_the_deviation``.
 
 The acceptance of the elements of a revision, by test:
 
@@ -464,9 +465,11 @@ def test_code_and_parameters_run_on_the_inputs_of_the_first_state(real_core, rev
 
 def test_a_search_and_an_isolation_name_the_elements_of_the_deviation(first_runs, last_regressions, tmp_path):
     """The five values of ``gettsim_kiz`` that differ between the two ends of the stretch come from
-    ``780bdae`` alone. Of its ten elements of code and parameters five are selected; its table element
-    is left out, because the search holds the table. Most subsets fail in the core: they are parts of one
-    change. The search runs 7 states where a walk runs 36."""
+    ``780bdae`` alone. Of its ten elements of code and parameters two are selected, the parameters it
+    replaces and the code that reads them; its table element is left out, because the search holds the
+    table. A parameter it renames is one element of the parameters and two of the code: none of the three
+    can be left out alone, but together they move no value and are left out. Most subsets fail in the
+    core: they are parts of one change. The search runs 7 states where a walk runs 36."""
     records = first_runs / "kiz" / "first" / "run-record.json", last_regressions / "kiz" / "run" / "run-record.json"
     assert command("search", *records, "--output", tmp_path / "search") == 0
     found = stored(tmp_path / "search" / "search.result.json")
@@ -479,9 +482,13 @@ def test_a_search_and_an_isolation_name_the_elements_of_the_deviation(first_runs
     assert Counter(classes.values()) == {"code": 7, "parameter": 3, "data": 1}
     (held,) = result["held"]
     assert held["kind"] == "input_data" and [classes[element] for element in held["elements"]] == ["data"]
-    assert Counter(classes[element] for element in result["selected"]) == {"code": 3, "parameter": 2}
+    assert Counter(classes[element] for element in result["selected"]) == {"code": 1, "parameter": 1}
     assert [entry["element"] for entry in result["without"]] == result["selected"]
     assert not any(entry["reproduces"] for entry in result["without"])
+    renamed, kept = result["levels"][3]["units"]  # the first level over all files: five elements in two groups
+    assert Counter(classes[element] for element in renamed) == {"code": 2, "parameter": 1}
+    assert kept == result["selected"]
+    assert result["without_groups"] == [{"elements": kept, "reproduces": False}]  # nothing is left to run
     assert result["counts"]["does_not_apply"] == 0
 
 
