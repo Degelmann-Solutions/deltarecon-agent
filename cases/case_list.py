@@ -109,7 +109,8 @@ from cut_rule import fail, plural
 from degelmann.deltarecon.compare import CheckedRun
 from degelmann.deltarecon.derive import splitter
 from degelmann.deltarecon.documents import (CHANGES_SCHEMA, RECORD_SCHEMA, RUN_SCHEMA, Rejection, check_artifact,
-                                            document_bytes, read_document, same_release, sha256_bytes, sha256_file)
+                                            document_bytes, parse_document, read_document, same_release, sha256_bytes,
+                                            sha256_file)
 from degelmann.deltarecon.elements import split
 from degelmann.deltarecon.engine_selection import engine_class
 from degelmann.deltarecon.protocol import Engine, UsageError
@@ -226,6 +227,32 @@ def edge_failure(folder: Path, number: int, states: list[str], engine: Engine, r
     return failure_code(response)
 
 
+def checked_state(folder: Path, stage: str, state: dict, engine: Engine) -> dict:
+    """Bind the walk entry to the run. read_walk_folder already checked the hashes and the
+    schemas of each request and record, but only reads responses of states that succeeded."""
+    path = folder / state["response"]["path"]
+    request = parse_document((path.parent / "request.json").read_bytes())
+    record = parse_document((path.parent / "run-record.json").read_bytes())
+    response = read_document(path, RUN_SCHEMA, "run_response")
+    if (record["procedure"] != {"type": "run"}
+            or not stage == record["stage"] == request["stage"] == response.get("stage")
+            or not state["run_id"] == request["run_id"] == response.get("run_id")
+            or not state["outcome"] == record["outcome"] == response["outcome"]
+            or listed_artifact(record["inputs"], "request")["path"] != "request.json"
+            or listed_artifact(record["outputs"], "response")["path"] != path.name):
+        fail(f"state {state['state']} of the walk of {stage} disagrees with its recorded run")
+    check_compared_stage(response, engine.stages[stage])
+    # A rejected response repeats only the stage and run id, checked above.
+    if response["outcome"] != "rejected":
+        check_repeated(request, response)
+    export = listed_artifact(record["outputs"], "export", required=False)
+    if (export != response.get("export", {}).get("artifact")
+            or export and (path.parent / export["path"] != folder / state["export"]["path"]
+                           or export["sha256"] != state["export"]["sha256"])):
+        fail(f"state {state['state']} of the walk of {stage} disagrees with its recorded export")
+    return response
+
+
 def read_walk(folder: Path, states: list[str], engine: Engine, repositories: Path) -> Walk:
     """The walk of the stage ``folder`` is named after, once it passed the checks. ``states`` are the states
     of the stretch, ``engine`` is the adapter, and ``repositories`` the folder it finds the clone in."""
@@ -278,17 +305,11 @@ def read_walk(folder: Path, states: list[str], engine: Engine, repositories: Pat
     if [finding.get("state") for finding in result["findings"]] != failed or any(
             "diagnostic" not in finding for finding in result["findings"]):
         fail(f"the findings of the walk of {stage} do not account for the states that did not run")
-    failures = {}
-    for k, finding in zip(failed, result["findings"], strict=True):
-        state = result["states"][k]
-        run, request = read_walk_state(walk_folder, state)
-        record = read_document(run.record_path, RECORD_SCHEMA, "run_record")
-        check_repeated(request, run.response)
-        if (not state["outcome"] == record["outcome"] == run.response["outcome"]
-                or request["stage"] != stage or request["run_id"] != state["run_id"]
-                or finding["diagnostic"]["code"] != failure_code(run.response)):
+    failures = {start + finding["state"]: finding["diagnostic"]["code"] for finding in result["findings"]}
+    for k, state in enumerate(result["states"]):
+        response = checked_state(walk_folder, stage, state, engine)
+        if start + k in failures and failures[start + k] != failure_code(response):
             fail(f"the failure of state {start + k} of {stage} disagrees with its recorded run")
-        failures[start + k] = finding["diagnostic"]["code"]
     for number in (*range(start), *range(start + len(walked), len(states))):
         failures[number] = edge_failure(folder, number, states, engine, repositories)
     classes = {change["id"]: change["class"] for change in manifest["changes"]}

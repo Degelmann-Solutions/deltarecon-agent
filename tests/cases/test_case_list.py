@@ -28,7 +28,7 @@ import pytest
 
 from degelmann.deltarecon.__main__ import main as deltarecon
 from degelmann.deltarecon.engine_selection import engine_class
-from degelmann.deltarecon.protocol import ChangedFile, RevisionFiles
+from degelmann.deltarecon.protocol import ChangedFile, Rejection, RevisionFiles
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -781,6 +781,57 @@ def test_the_finding_must_match_the_failed_run(small, rule, tmp_path, copied):
     edit(copied, lambda result: result["findings"][0]["diagnostic"].update(code="unknown_reference"))
     assert "failure of state 4 of alpha disagrees" in failure(arguments(small, rule, tmp_path / "list.json",
                                                                       walks=copied))
+
+
+def test_an_inner_rejection_moves_the_boundary_and_must_name_the_run(small, rule, tmp_path, copied, monkeypatch):
+    """DeltaRecon writes a rejection without a release, selection or change set."""
+    engine = engine_class("small_core:SmallCore", str(HERE))
+    original = engine.open
+
+    def reject_fourth(self, stage, release, enabled, *args, **kwargs):
+        if enabled and enabled[-1]["id"] == small["m4"]:
+            raise Rejection("invalid_manifest", "This revision cannot be applied.")
+        return original(self, stage, release, enabled, *args, **kwargs)
+
+    monkeypatch.setattr(engine, "open", reject_fourth)
+    shutil.rmtree(copied / "alpha")
+    walk(small.clipped, copied / "alpha", "alpha", small["m0"], small["m12"])
+    entry = of_stage(derive(small, rule, tmp_path / "list.json", walks=copied), "alpha")
+    assert entry["did_not_run"] == [{"state": 4, "commit": small["m4"], "code": "invalid_manifest"}]
+    assert entry["moves"] == [{"boundary": 1, "from": {"state": 4, "commit": small["m4"]},
+                               "to": {"state": 5, "commit": small["m5"]}}]
+    folder = copied / "alpha" / "walk" / "state-04"
+    response = folder / "response.json"
+    document = json.loads(response.read_bytes())
+    assert document["outcome"] == "rejected" and "release" not in document
+    document["run_id"] = "another-run"
+    response.write_text(json.dumps(document), "utf-8")
+    digest = sha256(response.read_bytes()).hexdigest()
+    record = json.loads((folder / "run-record.json").read_bytes())
+    record["outputs"][0]["artifact"]["sha256"] = digest
+    (folder / "run-record.json").write_text(json.dumps(record), "utf-8")
+    edit(copied, lambda result: result["states"][4]["response"].update(sha256=digest))
+    assert "disagrees with its recorded run" in failure(arguments(small, rule, tmp_path / "new.json", walks=copied))
+
+
+@pytest.mark.parametrize("number", [4, 11], ids=["failed", "succeeded"])
+@pytest.mark.parametrize("change", ["stage", "outcome", "procedure", "request", "response"])
+def test_every_walk_entry_must_agree_with_its_run_record(small, rule, tmp_path, copied, number, change):
+    """The record can contradict a state or refer to other files even when every hash is right."""
+    folder = copied / "alpha" / "walk" / f"state-{number:02d}"
+    path = folder / "run-record.json"
+    record = json.loads(path.read_bytes())
+    if change in ("request", "response"):
+        entries = record["inputs"] if change == "request" else record["outputs"]
+        (artifact,) = [item["artifact"] for item in entries if item["role"] == change]
+        shutil.copyfile(folder / artifact["path"], folder / "other.json")
+        artifact["path"] = "other.json"
+    else:
+        record[change] = {"stage": "beta", "outcome": "error", "procedure": {"type": "walk"}}[change]
+    path.write_text(json.dumps(record), "utf-8")
+    output = tmp_path / "list.json"
+    assert "disagrees with its recorded run" in failure(arguments(small, rule, output, walks=copied))
+    assert not output.exists()
 
 
 def test_an_end_that_is_not_reproduced_gives_no_list(small, rule, tmp_path, copied):

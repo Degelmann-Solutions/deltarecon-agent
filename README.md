@@ -286,7 +286,7 @@ Any selection meeting both conditions is right, so the list holds no model answe
 later reversal can cancel across revisions. If leaving out both still explains the case, the answer
 with both fails even when leaving out either one alone would change the result.
 
-DeltaRecon's `isolate` looks for a 1-minimal set within one revision. Testing single omissions or
+In DeltaRecon 3.5, `isolate` looks for a 1-minimal set within one revision. Testing single omissions or
 chosen groups can disprove an answer. To confirm it, the program must rule out every proper subset
 over the whole case. Use the same verifier for all methods. An incomplete proof leaves the
 answer unconfirmed and does not count as a success.
