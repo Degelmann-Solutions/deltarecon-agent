@@ -74,8 +74,21 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
 - Package boundary: only the agent is installable. Nothing under `cores/` or `cases/` is part of the package or a dependency of it, the agent imports neither, and neither imports the agent. The measurement code is the one place that imports both sides.
 - DeltaRecon stays as it is. If its protocol or one of its commands does not fit a core, write that down as a finding for the DeltaRecon repository instead of bending the adapter around it.
 - The default tests of an adapter run on a small history written for the tests. A test that needs the real clone carries the marker `real_core` and gets the clone through the fetch script.
-- Work on adapters, walks and case lists belongs to step 2: its commits carry `Step: 2`.
+- Work on adapters, walks and case lists belongs to step 2. Put `Step: 2` in the final paragraph
+  with all other Git trailers, with no blank line between them. After committing, check that
+  `git log -1 --format='%(trailers:key=Step,valueonly)'` prints `2`.
 - The cut rule is committed and pushed before the first walk of any stretch, so that the public history shows that the boundaries stood before the result of any walk. An adjustment changes only a target length; it is a commit of its own that states its reason and the numbers seen, at most one per core and before step 7.
 - The case lists of the held-back sets are written before step 7. The hash of each list is committed under `cases/`.
-- The answer to a case is a selection of elements. It is right when it alone reproduces the full deviation of the case and nothing in it can be left out, neither a single element nor several together. Every selection that meets this is right, so a case list holds no model answer. The rule holds across revisions as well: a change and its later reversal can be left out together, so neither belongs in an answer. Where a selection is too large to try every combination, the program leaves out groups of elements that only run together. `isolate` of DeltaRecon promises less, a 1-minimal set: no single element can be left out, but several together may. The rule is decided; no code checks it yet.
+- Derive the list from one walk per declared stage on all model points, holding the inputs of
+  state 0 of the stretch. For each state omitted at either end, keep the failed run under
+  `<stage>/did-not-run/<number>/` as described in the README. A shorter walk alone proves no failure.
+- An answer selects elements by revision and ID. Taken together in revision order from the older
+  end on the inputs of the walk, they must reproduce the newer end for the target quantity under
+  the case tolerance at every model point and period, including unchanged, added and removed
+  coordinates. No proper subset may do so. Every such selection is right, so the list holds no
+  model answer. Check inclusion-minimality across the whole case. A change and its later reversal
+  can cancel across revisions. Single omissions and group tests can disprove an answer, but
+  confirmation requires ruling out every proper subset. An incomplete check leaves the answer
+  unconfirmed. DeltaRecon's `isolate` seeks a 1-minimal set within one revision. The rule for a
+  whole case is decided and the check is still to be built.
 - The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it. The held-back history is closed to it too: it reads no message and no diff of a revision in a measurement or acceptance stretch, neither in a clone nor on GitHub. So is the folder of the full clones, `../deltarecon-cores-clones`, apart from the full check of the cut rule. The clipped clones hold no held-back history and so guard against reading it by accident; the repositories of the cores are public, so this rule stays.

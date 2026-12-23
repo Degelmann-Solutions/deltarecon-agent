@@ -185,8 +185,9 @@ Names of cores as arguments restrict either script to these cores, for example
 
 A case list names the deviations of a stretch that the agent is given to explain. Nobody picks them:
 DeltaRecon walks the stretch, which runs every state of it, and a script derives the list from the
-walk results and the cut rule. A walk covers one stage, so a stretch is walked once per stage, on
-the input data of its first state. For one stage of GETTSIM on its development stretch:
+walk results and the cut rule. Walk every stage the adapter declares, including those without a
+deviation. Use all model points and hold the input data of the first state of the stretch for every
+run. These commands walk one of the 16 stages of GETTSIM on its development stretch.
 
 ```
 STAGE=gettsim_kiz
@@ -205,7 +206,8 @@ uv run deltarecon walk $OUT/first/run-record.json $OUT/last/run/run-record.json 
 
 `regression` ends with exit status 1 when the two ends deviate. The run id and the labels are part
 of the walk result, and a case list names each walk result by hash, so a walk that is to be compared
-with a list keeps them as they are here. With all stages walked:
+with a list keeps them as they are here. Repeat the commands with each stage as `STAGE` before
+making the list and the clones.
 
 ```
 uv run python cases/case_list.py gettsim development \
@@ -213,10 +215,25 @@ uv run python cases/case_list.py gettsim development \
 uv run python cases/case_clones.py cases/gettsim/development.json
 ```
 
-`cases/case_list.py` compares the results of the two end states of each section of the cut rule and
-runs nothing. A case is one quantity of one stage that deviates between them; the quantities that
-deviate together share a `group`. A boundary whose state does not run for a stage moves, as the
-rule says, and the list names every move. The merged sections of the rule stand in a list of their
+`cases/case_list.py` requires one walk per declared stage and checks each walk against the recorded
+runs, the adapter and the first-parent chain of the stretch. A missing stage, a subset of model
+points or other input data stops the command before it writes a list. A walk must account for every
+state between its two ends. An inner state that did not run has a finding in the walk.
+
+If an end of the stretch does not run for a stage, walk from the first state that runs to the last
+one that runs. For **each** state outside this walk, keep the full run in
+`$OUT/did-not-run/<number>/`, numbered from 0 at the start of the stretch, without leading zeros.
+Keep `run-record.json` and the request and response it names. Only a run with outcome `failed` or
+`error` on that stage and revision, with all model points, no target and no enabled changes, counts
+as evidence. The script checks the hashes and the release identities. All these runs and both
+recorded ends of the walk still use the input data of state 0, even if it failed. To make a request
+for a later state on those inputs, use the adapter's `describe` with that state as `revision` and
+the commit of state 0 as `input_revision` for the `release` in the request before running it.
+
+The script compares the results of the two end states of each section of the cut rule without
+running the core. A case is one quantity of one stage that deviates between them. The quantities
+that deviate together share a `group`. A boundary whose state does not run for a stage moves, as the
+rule says, and the list names every failure and move. The merged sections of the rule stand in a list of their
 own. Per case the list gives the end states, the size of the deviation, the steps of the walk that
 change the quantity, the revisions that change the input data the walk holds, whose effect no result
 shows, and features that are counts alone. The steps are not the answer to a case: two of them may
@@ -237,9 +254,8 @@ The same walk results give the same bytes. The script writes a new list or accep
 these bytes, and never replaces another. A list names the walk results and the cut rule by hash,
 DeltaRecon by commit, and the commit of this repository that last changed the script, the rule or
 the adapter; the script refuses to run while one of these three holds a change that is not
-committed. It cannot check that no stage is missing among the walks it finds, nor that they ran with
-the DeltaRecon and the adapter the list names: after a change of either that can move a result, walk
-again.
+committed. It cannot establish which commits of DeltaRecon and the adapter ran the walks. After a
+change of either that can move a result, walk again.
 
 `cases/case_clones.py` makes the clones of limit 9: one per state at which a case of the list ends,
 one over merged sections included, under its full hash in `case-clones/<core>/`. Such a clone holds
@@ -253,6 +269,27 @@ the core. The first prints the number of cases and the hash of the list, the sec
 clones; only an error can name more, such as a stage or a state. DeltaRecon's `regression` prints
 what deviates and its `walk` every revision that contributes, so for a held-back stretch their output
 goes to files outside the working tree as well.
+
+## What counts as an explanation
+
+The rule is decided. The program that checks it, including how to run a selection across revisions,
+is still to be built.
+
+An answer selects elements by revision and element ID. Together they must reproduce the deviation
+of the whole case. Starting at the older end, take only those changes, in revision order, on the
+inputs of the walk. The target quantity must agree with the newer end under the case tolerance at
+every model point and period, including coordinates that did not change. Added and removed
+coordinates must match too. Equal sums alone prove nothing about the individual values.
+
+The selection must be inclusion-minimal. No proper subset may reproduce the case by the same test.
+Any selection meeting both conditions is right, so the list holds no model answer. A change and a
+later reversal can cancel across revisions. If leaving out both still explains the case, the answer
+with both fails even when leaving out either one alone would change the result.
+
+DeltaRecon's `isolate` looks for a 1-minimal set within one revision. Testing single omissions or
+chosen groups can disprove an answer. To confirm it, the program must rule out every proper subset
+over the whole case. Use the same verifier for all methods. An incomplete proof leaves the
+answer unconfirmed and does not count as a success.
 
 ## Tests
 

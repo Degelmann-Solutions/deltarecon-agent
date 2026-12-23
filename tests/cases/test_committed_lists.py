@@ -112,7 +112,24 @@ def test_a_list_names_commits_and_hashes_in_full(committed):
 
 
 def test_the_list_of_gettsim_holds_every_stage_of_its_adapter():
-    """The script takes the walks it finds and cannot know that one is missing."""
+    """All 16 stages ran from the first state to the last without a move or a dropped section."""
     stages = load("gettsim_stages_of_the_list", ROOT / "cores" / "gettsim" / "gettsim_stages.py").STAGES
     document = json.loads((CASES / "gettsim" / "development.json").read_bytes())
+    assert len(stages) == 16
     assert [entry["stage"] for entry in document["stages"]] == sorted(stages)
+    for entry in document["stages"]:
+        assert entry["walked"] == {"first": document["first"], "last": document["last"]}
+        assert entry["did_not_run"] == entry["moves"] == entry["dropped"] == []
+
+
+def test_gettsim_has_one_case_and_the_same_deviation_over_the_merged_sections():
+    document = json.loads((CASES / "gettsim" / "development.json").read_bytes())
+    (case,), (merged,) = document["cases"], document["merged"]
+    assert case["sections"] == [1, 1] and merged["sections"] == [1, 2]
+    assert case["newer"]["state"] == 17 and merged["newer"] == document["last"]
+    for entry in (case, merged):
+        assert entry["older"] == document["first"]
+        assert (entry["stage"], entry["quantity"]) == ("gettsim_kiz", "kinderzuschlag_m_vorläufig")
+        assert entry["deviating_model_points"] == entry["deviating_coordinates"] == 5
+        assert entry["added_coordinates"] == entry["removed_coordinates"] == 0
+    assert case["contributing_steps"] == merged["contributing_steps"]

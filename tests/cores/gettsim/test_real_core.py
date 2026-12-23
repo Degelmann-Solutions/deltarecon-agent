@@ -51,7 +51,7 @@ The acceptance of the case list, by test:
 
 - the walk of ``gettsim_kiz`` over the development stretch, by the commands of the README, gives one
   case, whose one contributing step is ``780bdae``, and the walk result has the hash the committed
-  list names: ``test_the_case_list_of_a_walk_over_the_stretch``;
+  list names. This stage alone gives no list: ``test_the_case_list_of_a_walk_over_the_stretch``;
 - a clone made for the committed cases shows no state after the one its cases end at:
   ``test_the_clones_of_the_committed_cases``.
 """
@@ -651,12 +651,20 @@ def test_the_case_list_of_a_walk_over_the_stretch(first_runs, tmp_path, monkeypa
     assert command("walk", recorded, folder / "last" / "run" / "run-record.json", "--output", folder / "walk") == 0
     # The list names a commit of this repository, whose working tree may hold changes during a test.
     monkeypatch.setattr(case_list, "agent_commit", lambda name: "0" * 40)
-    assert case_list.main(["gettsim", "development", *ENGINE, "--walks", str(walks), "--output", str(output)]) == 0
-    listed = stored(output)
-    (stage,), (case,), (merged,) = listed["stages"], listed["cases"], listed["merged"]
+    with pytest.raises(SystemExit, match="missing the walks.*gettsim_alg2"):
+        case_list.main(["gettsim", "development", *ENGINE, "--walks", str(walks), "--output", str(output)])
+    assert not output.exists()
+    adapter = gettsim_adapter.GettsimAdapter(1)
+    repositories = adapter.repositories_folder(None)
+    clone = repositories / "gettsim"
+    rule = case_list.cut_rule.load_rule(case_list.cut_rule.RULE)["gettsim"]
+    states = case_list.cut_rule.chain(clone, "gettsim", "development", rule["development"])
+    sections = case_list.cut_rule.sections(len(states) - 1, rule["target_length"])
+    walk = case_list.read_walk(folder, states, adapter, repositories)
+    stage, (case,), (merged,) = case_list.stage_cases(walk, sections, "gettsim/development", states, clone)
     assert (stage["did_not_run"], stage["moves"], stage["dropped"]) == ([], [], [])
     assert (case["older"], merged["newer"]) == ({"state": 0, "commit": FIRST}, {"state": 35, "commit": LAST})
-    assert case["newer"]["state"] == listed["sections"][0][1]
+    assert case["newer"]["state"] == sections[0][1]
     for entry in (case, merged):
         assert entry["quantity"] == "kinderzuschlag_m_vorläufig"
         assert entry["deviating_model_points"] == entry["deviating_coordinates"] == 5
@@ -668,7 +676,7 @@ def test_the_case_list_of_a_walk_over_the_stretch(first_runs, tmp_path, monkeypa
     assert [revision[:7] for revision in merged["not_shown"]] == TABLE_REVISIONS["gettsim_kiz"]
     committed = stored(COMMITTED_LIST)
     (walked,) = [entry for entry in committed["stages"] if entry["stage"] == "gettsim_kiz"]
-    if committed["deltarecon_commit"] == listed["deltarecon_commit"]:
+    if committed["deltarecon_commit"] == case_list.deltarecon_commit():
         assert stage["walk_result_sha256"] == walked["walk_result_sha256"]
 
 

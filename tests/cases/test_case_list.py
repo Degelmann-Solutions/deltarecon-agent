@@ -7,8 +7,8 @@ of the core ``small`` has the development stretch ``m0`` to ``m12`` at target le
 sections are the revisions 1 to 4, 5 to 8 and 9 to 12. The line ``f4`` to ``f12`` leaves the main
 line after ``m3``; the core ``fork`` has its development stretch on it.
 
-The model points are ``p1`` with 1 unit and ``p2`` with 2 units, and a walk holds them at its first
-state. A value of a quantity stands for one unit, so a change by 1 in one period is a sum of 3.
+The model points are ``p1`` with 1 unit and ``p2`` with 2 units, and a walk holds them at the first
+state of the stretch. A value of a quantity stands for one unit, so a change by 1 in one period is a sum of 3.
 """
 from __future__ import annotations
 
@@ -99,7 +99,7 @@ MAIN_LINE = {
     "m10": ("ann@example.org", "Project one more period", alpha([5, 5, 5], [3, 0, 1])),
     "m11": ("ann@example.org", "Remove the point", {"points.csv": TWO_POINTS}),
     "m12": ("ann@example.org", "Break gamma", gamma([2, 2], runs=False)),
-    "m13": ("eve@example.org", "Raise the premium", alpha([5, 5, 5], [4, 0, 1])),
+    "m13": ("eve@example.org", "Raise the premium", {**alpha([5, 5, 5], [4, 0, 1]), **gamma([2, 2])}),
     "m14": ("eve@example.org", "Say more", {"text.txt": "more\n"}),
     "m15": ("eve@example.org", "Say less", {"text.txt": "less\n"}),
 }
@@ -151,17 +151,32 @@ def rule_text(states: dict[str, str], target_length: int = 4) -> str:
 # The walks
 
 
-def walk(repositories: Path, folder: Path, stage: str, first: str, last: str, *options: str) -> None:
+def run(repositories: Path, folder: Path, stage: str, revision: str, inputs: str | None = None,
+        subset: str | None = None, *, fails: bool = False) -> str:
+    """Run one state. Even when the first state fails, keep its inputs for every other state."""
+    engine = [*ENGINE, "--repositories", str(repositories)]
+    request = folder / "request.json"
+    selection = ["--subset", subset] if subset else []
+    assert deltarecon(["request", "--revision", revision, "--stage", stage, "--label", "first",
+                       "--run-id", f"{stage}-first", "--output", str(request), *selection, *engine]) == 0
+    if inputs is not None and inputs != revision:
+        adapter = engine_class("small_core:SmallCore", str(HERE))()
+        document = json.loads(request.read_text("utf-8"))
+        document["release"] = adapter.describe(stage, "first", revision, {}, repositories, inputs)
+        request.write_text(json.dumps(document), "utf-8")
+    assert deltarecon(["run", str(request), *engine]) == int(fails)
+    return str(folder / "run-record.json")
+
+
+def walk(repositories: Path, folder: Path, stage: str, first: str, last: str, *options: str,
+         inputs: str | None = None, subset: str | None = None) -> None:
     """The four commands of the README for one stage, the walk with ``options``."""
     engine = [*ENGINE, "--repositories", str(repositories)]
-    request, recorded = str(folder / "first" / "request.json"), str(folder / "first" / "run-record.json")
-    for command in (["request", "--revision", first, "--stage", stage, "--label", "first", "--run-id", f"{stage}-first",
-                     "--output", request],
-                    ["run", request],
-                    ["regression", recorded, "--revision", last, "--label", "last", "--output", str(folder / "last")],
-                    ["walk", recorded, str(folder / "last" / "run" / "run-record.json"),
-                     "--output", str(folder / "walk"), *options]):
-        assert deltarecon([*command, *engine]) in ((0, 1) if command[0] == "regression" else (0,)), command
+    recorded = run(repositories, folder / "first", stage, first, inputs, subset)
+    assert deltarecon(["regression", recorded, "--revision", last, "--label", "last", "--output", str(folder / "last"),
+                       *engine]) in (0, 1)
+    assert deltarecon(["walk", recorded, str(folder / "last" / "run" / "run-record.json"),
+                       "--output", str(folder / "walk"), *options, *engine]) == 0
 
 
 @dataclass(frozen=True)
@@ -194,9 +209,15 @@ def small(tmp_path_factory) -> Small:
     core.full.mkdir()
     git(core.full, "clone", "--quiet", "--no-checkout", (folder / "history").as_uri(), "small")
     # The first and the last state of the stretch do not run for gamma, so its walk starts later and ends earlier.
-    for stage, first, last in (("alpha", "m0", "m12"), ("beta", "m0", "m12"), ("gamma", "m1", "m11")):
-        walk(core.clipped, core.walks / stage, stage, states[first], states[last])
-    walk(core.full, core.held_back / "alpha", "alpha", states["m12"], states["m14"])
+    for stage in ("alpha", "beta"):
+        walk(core.clipped, core.walks / stage, stage, states["m0"], states["m12"])
+        walk(core.full, core.held_back / stage, stage, states["m12"], states["m14"])
+    walk(core.clipped, core.walks / "gamma", "gamma", states["m1"], states["m11"], inputs=states["m0"])
+    for number in (0, 12):
+        run(core.clipped, core.walks / "gamma" / "did-not-run" / str(number), "gamma", states[f"m{number}"],
+            states["m0"], fails=True)
+    walk(core.full, core.held_back / "gamma", "gamma", states["m13"], states["m14"], inputs=states["m12"])
+    run(core.full, core.held_back / "gamma" / "did-not-run" / "0", "gamma", states["m12"], fails=True)
     return core
 
 
@@ -358,17 +379,20 @@ def test_a_change_of_the_held_inputs_is_named_and_not_shown(listed, small):
     assert case(listed["merged"], "gamma/sections-1-3/cost")["not_shown"] == [small["m9"], small["m11"]]
 
 
-def test_the_tolerance_of_the_walk_decides_what_deviates(listed, small, rule, tmp_path):
+def test_the_tolerance_of_the_walk_decides_what_deviates(listed, small, rule, tmp_path, copied):
     """The cost of gamma goes from 1 to 2 per unit, so by 2 at most for a model point in a period."""
     assert [entry["tolerance"] for entry in listed["stages"]] == [{"per_quantity": {}}] * 3
     limits = {"abs_tol": 2, "rel_tol": 0}
     profile = {"per_quantity": {"cost": {"decimals": 0, "upper": limits, "lower": limits,
                                          "derivation": "A difference of 2 is no deviation in this test."}}}
     (tmp_path / "tolerance.json").write_text(json.dumps(profile), "utf-8")
-    walk(small.clipped, tmp_path / "walks" / "gamma", "gamma", small["m1"], small["m11"],
-         "--tolerance", str(tmp_path / "tolerance.json"))
-    document = derive(small, rule, tmp_path / "tolerant.json", walks=tmp_path / "walks")
-    assert document["cases"] == document["merged"] == []
+    walk(small.clipped, tmp_path / "gamma", "gamma", small["m1"], small["m11"],
+         "--tolerance", str(tmp_path / "tolerance.json"), inputs=small["m0"])
+    shutil.rmtree(copied / "gamma" / "walk")
+    (tmp_path / "gamma" / "walk").rename(copied / "gamma" / "walk")
+    document = derive(small, rule, tmp_path / "tolerant.json", walks=copied)
+    for key in ("cases", "merged"):
+        assert document[key] == [entry for entry in listed[key] if entry["stage"] != "gamma"]
     assert of_stage(document, "gamma")["tolerance"] == profile
 
 
@@ -408,7 +432,9 @@ def test_a_walk_that_starts_later_or_ends_earlier_is_a_move(listed, small):
                                "last": {"state": 11, "commit": small["m11"]}}
     assert [(move["boundary"], move["from"]["state"], move["to"]["state"]) for move in entry["moves"]] == [
         (0, 0, 1), (3, 12, 11)]
-    assert entry["did_not_run"] == entry["dropped"] == []
+    assert entry["did_not_run"] == [
+        {"state": number, "commit": small[f"m{number}"], "code": "model_point_failed"} for number in (0, 12)]
+    assert entry["dropped"] == []
 
 
 def test_the_features_are_counts_of_the_walk_and_of_the_history(listed, small):
@@ -572,6 +598,8 @@ def test_the_report_of_a_development_stretch(small, rule, tmp_path, capsys):
         "  boundary 1 moved from state 4 to state 8",
         "  section-2 dropped: no revision is left in it",
         "gamma: 1 case in 1 group; merged sections: 2 cases in 2 groups",
+        "  state 0 did not run: model_point_failed",
+        "  state 12 did not run: model_point_failed",
         "  boundary 0 moved from state 0 to state 1",
         "  boundary 3 moved from state 12 to state 11"]
 
@@ -649,12 +677,110 @@ def copied(small, tmp_path) -> Path:
     return Path(shutil.copytree(small.walks, tmp_path / "copied"))
 
 
+def test_a_missing_stage_gives_no_list_and_leaves_an_existing_one_alone(small, rule, tmp_path, copied):
+    output = tmp_path / "list.json"
+    command = arguments(small, rule, output, walks=copied)
+    shutil.rmtree(copied / "alpha")
+    assert failure(command) == f"error: {copied} is missing the walks of these stages: alpha"
+    assert not output.exists()
+    derive(small, rule, output)
+    before = output.read_bytes(), output.stat().st_mtime_ns
+    assert "missing the walks" in failure(command)
+    assert (output.read_bytes(), output.stat().st_mtime_ns) == before
+
+
+@pytest.mark.parametrize("first, last, omitted", [("m1", "m12", 0), ("m0", "m11", 12)])
+def test_a_shorter_walk_is_no_evidence_of_a_failed_run(small, rule, tmp_path, copied, first, last, omitted):
+    """Both ends run for alpha. Even a complete walk between two inner states is insufficient."""
+    shutil.rmtree(copied / "alpha")
+    walk(small.clipped, copied / "alpha", "alpha", small[first], small[last], inputs=small["m0"])
+    output = tmp_path / "list.json"
+    assert f"omits state {omitted} without a record" in failure(arguments(small, rule, output, walks=copied))
+    assert not output.exists()
+
+
+def test_every_omitted_state_needs_a_record(small, rule, tmp_path, copied):
+    """The failed run at m0 does not account for m1, which did run."""
+    walk(small.clipped, tmp_path / "short", "gamma", small["m2"], small["m11"], inputs=small["m0"])
+    shutil.rmtree(copied / "gamma" / "walk")
+    (tmp_path / "short" / "walk").rename(copied / "gamma" / "walk")
+    assert "omits state 1 without a record" in failure(arguments(small, rule, tmp_path / "list.json", walks=copied))
+
+
+@pytest.mark.parametrize("inputs, subset, reason", [
+    ("m0", "p1", "must run all model points"),
+    ("m9", None, "must hold the input data of state 0"),
+])
+def test_a_full_length_walk_with_other_model_points_gives_no_list(small, rule, tmp_path, copied, inputs, subset, reason):
+    shutil.rmtree(copied / "alpha")
+    walk(small.clipped, copied / "alpha", "alpha", small["m0"], small["m12"], inputs=small[inputs], subset=subset)
+    output = tmp_path / "list.json"
+    assert reason in failure(arguments(small, rule, output, walks=copied))
+    assert not output.exists()
+
+
+def test_the_walk_must_hold_the_inputs_even_when_the_ends_have_the_same_points(small, rule, tmp_path, copied):
+    """The inputs move to three points and back if the releases name different input revisions."""
+    folder = copied / "alpha"
+    shutil.rmtree(folder / "walk")
+    other = run(small.clipped, folder / "other", "alpha", small["m12"])
+    assert deltarecon(["walk", str(folder / "first" / "run-record.json"), other, "--output", str(folder / "walk"),
+                       *ENGINE, "--repositories", str(small.clipped)]) == 0
+    assert "must hold the input data of state 0" in failure(arguments(small, rule, tmp_path / "list.json", walks=copied))
+
+
+@pytest.mark.parametrize("stage, revision, inputs, subset, fails", [
+    ("gamma", "m0", "m0", None, True),     # a failed run of another state
+    ("alpha", "m4", "m0", None, True),     # a failed run of another stage
+    ("gamma", "m12", "m9", None, True),    # on other input data
+    ("gamma", "m12", "m0", "p1", True),    # on one model point
+    ("gamma", "m11", "m0", None, False),   # a succeeded run
+])
+def test_another_run_cannot_account_for_an_omitted_state(small, rule, tmp_path, copied, stage, revision, inputs,
+                                                        subset, fails):
+    folder = copied / "gamma" / "did-not-run" / "12"
+    shutil.rmtree(folder)
+    run(small.clipped, folder, stage, small[revision], small[inputs], subset, fails=fails)
+    output = tmp_path / "list.json"
+    assert str(folder / "run-record.json") in failure(arguments(small, rule, output, walks=copied))
+    assert not output.exists()
+
+
+def test_a_failed_run_must_still_match_its_record(small, rule, tmp_path, copied):
+    response = copied / "gamma" / "did-not-run" / "0" / "response.json"
+    with response.open("ab") as stream:
+        stream.write(b"\n")
+    message = failure(arguments(small, rule, tmp_path / "list.json", walks=copied))
+    assert "response.json" in message and "another hash" in message
+
+
 def edit(copied: Path, change) -> None:
-    """Change the walk result of alpha in the copied walks."""
+    """Change the walk result of alpha and keep the hash in its record in step."""
     path = copied / "alpha" / "walk" / "walk.result.json"
     result = json.loads(path.read_text("utf-8"))
     change(result)
     path.write_text(json.dumps(result), "utf-8")
+    record_path = path.with_name("walk.run-record.json")
+    record = json.loads(record_path.read_text("utf-8"))
+    (output,) = [entry for entry in record["outputs"] if entry["role"] == "result"]
+    output["artifact"]["sha256"] = sha256(path.read_bytes()).hexdigest()
+    record_path.write_text(json.dumps(record), "utf-8")
+
+
+def test_a_walk_missing_an_inner_state_is_refused_even_when_its_hash_matches(small, rule, tmp_path, copied):
+    edit(copied, lambda result: result["states"].pop(4))
+    assert "each once and in order" in failure(arguments(small, rule, tmp_path / "list.json", walks=copied))
+
+
+def test_every_failed_state_of_the_walk_needs_its_finding(small, rule, tmp_path, copied):
+    edit(copied, lambda result: result["findings"].clear())
+    assert "do not account for the states" in failure(arguments(small, rule, tmp_path / "list.json", walks=copied))
+
+
+def test_the_finding_must_match_the_failed_run(small, rule, tmp_path, copied):
+    edit(copied, lambda result: result["findings"][0]["diagnostic"].update(code="unknown_reference"))
+    assert "failure of state 4 of alpha disagrees" in failure(arguments(small, rule, tmp_path / "list.json",
+                                                                      walks=copied))
 
 
 def test_an_end_that_is_not_reproduced_gives_no_list(small, rule, tmp_path, copied):
@@ -687,7 +813,7 @@ def test_a_changed_result_is_refused(small, rule, tmp_path, copied):
 
 def test_a_folder_that_is_no_walk_of_its_stage_is_refused(small, rule, tmp_path, copied):
     command = arguments(small, rule, tmp_path / "list.json", walks=copied)
-    (copied / "beta").rename(copied / "delta")
+    shutil.copytree(copied / "beta", copied / "delta")
     assert failure(command) == (f"error: {copied / 'delta'} holds a walk of the stage beta; the folder is named after "
                                 "the stage")
     shutil.rmtree(copied / "delta" / "walk")
@@ -758,5 +884,5 @@ def test_the_script_imports_the_standard_library_the_cut_rule_and_deltarecon_alo
         elif isinstance(node, ast.ImportFrom):
             found.add(node.module)
     deltarecon_modules = {f"degelmann.deltarecon.{name}" for name in (
-        "compare", "derive", "documents", "elements", "engine_selection", "protocol", "search", "walk")}
+        "compare", "derive", "documents", "elements", "engine_selection", "protocol", "replay", "search", "walk")}
     assert found - set(sys.stdlib_module_names) - {"__future__"} == {"cut_rule", *deltarecon_modules}

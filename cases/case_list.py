@@ -11,11 +11,12 @@ alone: contributions can cancel each other between the ends.
 
 For every stage the script
 
-- checks the walk, which lies in ``<walks>/<stage>/walk``: both ends reproduce the recorded results,
-  every file the walk result names is there with its hash, and the revisions are a part of the
-  first-parent chain of the stretch, without a gap. A walk that starts later or ends earlier than
-  the stretch is taken for one whose end does not run: the list names the move, and the script cannot
-  check the reason;
+- checks the walk in ``<walks>/<stage>/walk`` against its recorded runs and the history. Both ends
+  reproduce the recorded results. The walk covers the first-parent chain of the stretch on all
+  model points, with the input data of the first state of the stretch held throughout;
+- requires a failed run in ``<walks>/<stage>/did-not-run/<number>`` for every state before the start
+  or after the end of the walk. The number counts from 0 at the start of the stretch. The run must
+  name that state, on the same inputs and in full, without enabled changes;
 - moves each boundary of a section whose state did not run, as the header of the rule says: to the
   next later state that ran, else to the nearest earlier one, for both sections it separates. A
   section left without a revision is dropped;
@@ -26,9 +27,9 @@ For every stage the script
 
 It stops at the first error and writes nothing then. It reads the clone of the core without network,
 through the checks of ``cut_rule.py``: the clipped clone for the development stretch, the full clone
-for a held-back one. Two things it cannot check: that no stage is missing among the walks it finds,
-and that they ran with the adapter and the DeltaRecon the list names. After a change of either that
-can move a result, walk again.
+for a held-back one. It requires exactly the stages the adapter declares. It cannot establish which
+commits of the adapter and DeltaRecon ran the walks. After a change of either that can move a result,
+walk again.
 
 The list is a JSON document. Its head names the core, the stretch, the first and the last state, the
 target length, the sections before any move, the SHA-256 of the rule, the commit of DeltaRecon and
@@ -39,7 +40,7 @@ the stretch, and its full hash. ``stages`` holds an entry per stage, also for on
 - ``walk_result_sha256``: the SHA-256 of ``walk.result.json``;
 - ``tolerance``: the tolerance profile of the walk; the comparison is exact for a quantity it does not
   name;
-- ``walked``: the first and the last state of the walk; ``did_not_run``: the states between them
+- ``walked``: the first and the last state of the walk; ``did_not_run``: all states of the stretch
   that did not run, each with the code of the reason;
 - ``moves``: every boundary that moved. Boundary ``k`` ends section ``k`` and starts the next one;
   boundary 0 is the first state of the stretch;
@@ -82,8 +83,8 @@ stretch all three have to be named, the script refuses walks and a list inside t
 it prints the number of cases and the hash of the list, nothing else.
 
 ``--engine`` and ``--engine-path`` name the adapter the walks ran on, as on the commands of DeltaRecon,
-and have the same defaults. The script asks it for the files a contributing revision changes, to count
-the elements, and runs nothing with it.
+and have the same defaults. The script asks it to check the releases, derive the history and name
+the files a contributing revision changes, to count the elements. It runs no state.
 
 An error goes to standard error as a line that starts with ``error:``, and the exit status is not 0. It
 can name a stage, a state or a quantity, of a held-back stretch as well. The script uses the standard
@@ -107,14 +108,15 @@ import cut_rule
 from cut_rule import fail, plural
 from degelmann.deltarecon.compare import CheckedRun
 from degelmann.deltarecon.derive import splitter
-from degelmann.deltarecon.documents import (CHANGES_SCHEMA, Rejection, document_bytes, read_document, sha256_bytes,
-                                            sha256_file)
+from degelmann.deltarecon.documents import (CHANGES_SCHEMA, RECORD_SCHEMA, RUN_SCHEMA, Rejection, check_artifact,
+                                            document_bytes, read_document, same_release, sha256_bytes, sha256_file)
 from degelmann.deltarecon.elements import split
 from degelmann.deltarecon.engine_selection import engine_class
 from degelmann.deltarecon.protocol import Engine, UsageError
+from degelmann.deltarecon.replay import check_compared_stage, check_repeated, listed_artifact
 from degelmann.deltarecon.search import read_walk_state
-from degelmann.deltarecon.walk import (LOCALISE_SCHEMA, RESULT_NAME, as_checked, closure, compare_in_memory,
-                                       exact_sums, flags)
+from degelmann.deltarecon.walk import (LOCALISE_SCHEMA, RECORD_NAME, RESULT_NAME, as_checked, ask_stage_classes,
+                                       closure, compare_in_memory, exact_sums, flags, prepare, read_walk_folder)
 
 WALK_FOLDER = "walk"  # in the folder of a stage
 DID_NOT_RUN = "state_did_not_run"
@@ -157,6 +159,7 @@ class Walk:
     ran: list[int]
     engine: Engine = field(repr=False)
     repositories: Path  # the folder the engine finds the clone of the core in
+    failures: dict[int, str] = field(default_factory=dict)  # state of the stretch to diagnostic code
     values: dict[int, CheckedRun] = field(default_factory=dict, repr=False)
     counted: dict[str, int] = field(default_factory=dict, repr=False)
 
@@ -190,6 +193,39 @@ class Walk:
         return self.counted[revision]
 
 
+def failure_code(response: dict) -> str:
+    """Use the same diagnostic as DeltaRecon's walk for an unsuccessful run."""
+    return "model_point_failed" if response["outcome"] == "failed" else response["diagnostics"][0]["code"]
+
+
+def edge_failure(folder: Path, number: int, states: list[str], engine: Engine, repositories: Path) -> str:
+    """The diagnostic of a run outside the walk. DeltaRecon's replay reader does not take a run
+    with failed model points, so check the run record and its two artifacts here."""
+    stage = folder.name
+    run = (folder / "did-not-run" / str(number)).resolve()
+    path = run / "run-record.json"
+    if not path.is_file():
+        fail(f"the walk of {stage} omits state {number} without a record of a failed run at {path}")
+    record = read_document(path, RECORD_SCHEMA, "run_record")
+    if (record["procedure"] != {"type": "run"} or record["stage"] != stage
+            or record["outcome"] not in ("failed", "error")
+            or len(record["inputs"]) != 1 or len(record["outputs"]) != 1):
+        fail(f"{path} is no record of a failed run of {stage}")
+    closure(run, [path.name], procedure="run")
+    request = read_document(run / listed_artifact(record["inputs"], "request")["path"], RUN_SCHEMA, "run_request")
+    response = read_document(run / listed_artifact(record["outputs"], "response")["path"], RUN_SCHEMA, "run_response")
+    if (request["stage"] != stage or response["outcome"] != record["outcome"]
+            or record["releases"] != [request["release"]]):
+        fail(f"the request and response of state {number} of {stage} disagree with {path}")
+    check_repeated(request, response)
+    check_compared_stage(response, engine.stages[stage])
+    expected = engine.describe(stage, request["release"]["label"], states[number], {}, repositories, states[0])
+    if (not same_release(request["release"], expected) or request["changes"] != {"enabled": []}
+            or request["selection"]["mode"] != "full" or "target" in request):
+        fail(f"{path} must record a full run of state {number} of {stage} on the input data of state 0")
+    return failure_code(response)
+
+
 def read_walk(folder: Path, states: list[str], engine: Engine, repositories: Path) -> Walk:
     """The walk of the stage ``folder`` is named after, once it passed the checks. ``states`` are the states
     of the stretch, ``engine`` is the adapter, and ``repositories`` the folder it finds the clone in."""
@@ -203,7 +239,6 @@ def read_walk(folder: Path, states: list[str], engine: Engine, repositories: Pat
     if stage not in engine.stages:
         fail(f"the engine {type(engine).__name__} has no stage {stage}; name the adapter the walks ran on with "
              "--engine and --engine-path")
-    closure(walk_folder, [RESULT_NAME])
     for end, side in (("zero", "older"), ("n", "newer")):
         outcome = result["ends"][end]["outcome"]
         if outcome != "reproduced":
@@ -213,7 +248,7 @@ def read_walk(folder: Path, states: list[str], engine: Engine, repositories: Pat
         if finding["code"] != DID_NOT_RUN:
             fail(f"the walk of {stage} has a finding this script has no rule for, {finding['code']}: "
                  f"{finding['message']}")
-    manifest = read_document(walk_folder / result["manifest"]["path"], CHANGES_SCHEMA)
+    manifest = read_document(check_artifact(walk_folder, result["manifest"]), CHANGES_SCHEMA)
     walked = [manifest["history"]["from"], *(change["id"] for change in manifest["changes"])]
     if walked[0] not in states:
         fail(f"the walk of {stage} starts at {walked[0]}, which is no state of the stretch")
@@ -224,9 +259,41 @@ def read_walk(folder: Path, states: list[str], engine: Engine, repositories: Pat
         if state != states[number]:
             fail(f"the revisions of the walk of {stage} are not the first-parent chain of the stretch: "
                  f"its state {number} is {state}, that of the stretch {states[number]}")
+    inputs = read_document(walk_folder / RECORD_NAME, RECORD_SCHEMA, "run_record")["inputs"]
+
+    def recorded(role: str, required: bool = True) -> Path | None:
+        artifact = listed_artifact(inputs, role, required, "a walk")
+        return check_artifact(walk_folder, artifact) if artifact else None
+
+    prepared = prepare(recorded("older_record"), recorded("newer_record"), engine, repositories,
+                       recorded("tolerance", required=False))
+    if prepared.older.request["selection"]["mode"] != "full":
+        fail(f"the walk of {stage} must run all model points")
+    if "input_data" not in prepared.hold or any(engine.input_revision(release) != states[0]
+                                                 for release in prepared.releases):
+        fail(f"the walk of {stage} must hold the input data of state 0 of the stretch")
+    ask_stage_classes(prepared, engine, repositories)
+    result = read_walk_folder(walk_folder, prepared).result
+    failed = [state["state"] for state in result["states"] if state["outcome"] != "succeeded"]
+    if [finding.get("state") for finding in result["findings"]] != failed or any(
+            "diagnostic" not in finding for finding in result["findings"]):
+        fail(f"the findings of the walk of {stage} do not account for the states that did not run")
+    failures = {}
+    for k, finding in zip(failed, result["findings"], strict=True):
+        state = result["states"][k]
+        run, request = read_walk_state(walk_folder, state)
+        record = read_document(run.record_path, RECORD_SCHEMA, "run_record")
+        check_repeated(request, run.response)
+        if (not state["outcome"] == record["outcome"] == run.response["outcome"]
+                or request["stage"] != stage or request["run_id"] != state["run_id"]
+                or finding["diagnostic"]["code"] != failure_code(run.response)):
+            fail(f"the failure of state {start + k} of {stage} disagrees with its recorded run")
+        failures[start + k] = finding["diagnostic"]["code"]
+    for number in (*range(start), *range(start + len(walked), len(states))):
+        failures[number] = edge_failure(folder, number, states, engine, repositories)
     classes = {change["id"]: change["class"] for change in manifest["changes"]}
     ran = [start + state["state"] for state in result["states"] if state["outcome"] == "succeeded"]
-    return Walk(stage, walk_folder, result, classes, start, ran, engine, repositories)
+    return Walk(stage, walk_folder, result, classes, start, ran, engine, repositories, failures)
 
 
 # What the list counts in the history of the core
@@ -341,8 +408,8 @@ def stage_cases(walk: Walk, spans: list[tuple[int, int]], prefix: str, states: l
         "stage": walk.stage, "walk_result_sha256": sha256_file(walk.folder / RESULT_NAME),
         "tolerance": walk.result["tolerance"],
         "walked": {"first": state_entry(walk.start, states), "last": state_entry(walk.end, states)},
-        "did_not_run": [{**state_entry(walk.start + finding["state"], states), "code": finding["diagnostic"]["code"]}
-                        for finding in walk.result["findings"]],
+        "did_not_run": [{**state_entry(number, states), "code": code}
+                        for number, code in sorted(walk.failures.items())],
         "moves": [{"boundary": number, "from": state_entry(boundary, states), "to": state_entry(place, states)}
                   for number, (boundary, place) in enumerate(zip(boundaries, places)) if boundary != place],
         "dropped": dropped, "counts": counts(*found),
@@ -394,6 +461,9 @@ def case_list(name: str, core: dict, stretch: str, rule: Path, walks: Path, clon
     folders = sorted(path for path in walks.iterdir() if path.is_dir()) if walks.is_dir() else []
     if not folders:
         fail(f"{walks} holds no folder of a stage")
+    missing = sorted(set(engine.stages) - {folder.name for folder in folders})
+    if missing:
+        fail(f"{walks} is missing the walks of these stages: {', '.join(missing)}")
     stages, cases, merged = [], [], []
     for folder in folders:
         try:
@@ -401,6 +471,8 @@ def case_list(name: str, core: dict, stretch: str, rule: Path, walks: Path, clon
             entry, found, over_merged = stage_cases(walk, spans, f"{name}/{stretch}", states, clone)
         except Rejection as rejection:
             fail(f"the walk in {folder} cannot be used: {rejection.message}")
+        except (UsageError, OSError) as error:
+            fail(f"the walk in {folder} cannot be used: {error}")
         stages.append(entry)
         cases += found
         merged += over_merged
