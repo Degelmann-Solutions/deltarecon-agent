@@ -128,8 +128,9 @@ uv run deltarecon run runs/kindergeld/first/request.json \
 names the revisions whose change of a table it does not show, and which of them change the table of
 the stage. `elements` splits a revision into its elements, and any subset of them runs on the
 state before it; the module text of `gettsim_adapter.py` says how. `isolate` reads the folder of a
-walk or a search and searches the elements of one revision for a 1-minimal set that reproduces its
-change of the result.
+walk or a search and searches the elements of one revision for a set that reproduces its change of
+the result and no longer does without any one of its elements or any one of its groups, the elements
+over all files that share an identifier.
 `model-points` writes the model point tables of the state a recorded run read, and `breakdown`
 breaks a comparison down by the attributes of its model points; neither needs the pinned
 environment. [DOMAIN.md](cores/gettsim/DOMAIN.md) says what the tables hold.
