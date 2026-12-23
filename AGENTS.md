@@ -29,7 +29,7 @@ An agent that explains release deviations: given two results of a Life valuation
 
 - Add a trailer `Step: N` when a commit advances a step of the build process. N is the step number from 1 to 15; ask the maintainer if unsure. Other commits carry no trailer.
 - The agent only reads. It selects from the existing diff hunks of a revision and never writes or edits code under analysis.
-- The program decides whether an explanation is complete, never the agent or another model. A selection holds when it alone reproduces the revision's full deviation and dropping any single selected element no longer does (1-minimality).
+- The program decides whether an explanation is complete, never the agent or another model. The rule it applies stands under "Cores and cases".
 - The limits of the agent stand in the README, section "Limits". Never describe a limit as enforced before code enforces it; say that it is decided.
 - Never give the model a terminal. Give it named commands only: read, search, run a state, run a subset by element ID. With a terminal it could start the core past the counter, and counted runs are the measure.
 - Never give the tools of the agent network access. Only the loop talks to the model, and the address of the model is a setting.
@@ -60,20 +60,35 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
 |---|---|---|
 | Adapter of a core: the classes for DeltaRecon's protocol, the worker, the stage lists, the domain text, the lock of each pinned environment, the scripts that fetch and build | `cores/<core>/` | yes |
 | Tests of an adapter | `tests/cores/<core>/` | yes |
-| Tests of the cut rule and its check script | `tests/cases/` | yes |
+| Tests of the cut rule and of the scripts in `cases/` | `tests/cases/` | yes |
 | Clipped clone of a core, which ends at the last development state | `/repositories/` | no |
 | Full clone of a core, for the full check of the cut rule | `../deltarecon-cores-clones/`, outside the working tree | no |
 | Pinned environment of a core | `/environments/` | no |
-| Cut rule (the commits that bound each stretch of a core), the script that checks it, the script that makes the clipped clones, and the script that derives a case list from a walk result | `cases/` | yes |
-| Case list of a development stretch | `cases/<core>/` | yes |
-| Output of a development stretch: walk folders and runs | `runs/` | no, only the hash of each walk result |
+| Cut rule (the commits that bound each stretch of a core), the script that checks it, the script that makes the clipped clones, the script that derives a case list from the walks over a stretch, and the script that makes the clones of the cases | `cases/` | yes |
+| Case list of a development stretch, `development.json`: `uv run python cases/case_list.py <core> development --engine <module>:<class> --engine-path cores/<core>` | `cases/<core>/` | yes |
+| Output of a development stretch: walk folders and runs | `runs/<core>/development/<stage>/` | no, only the hash of each walk result, in the case list |
+| Clones for the development cases, one per state at which a case ends: `uv run python cases/case_clones.py cases/<core>/development.json` | `/case-clones/` | no |
 | Case lists of the held-back sets | outside the working tree | no, only the hash of each list |
-| Output and transcripts of the held-back sets | outside the working tree | no |
+| Output and transcripts of the held-back sets, and the clones for their cases | outside the working tree | no |
 
 - Package boundary: only the agent is installable. Nothing under `cores/` or `cases/` is part of the package or a dependency of it, the agent imports neither, and neither imports the agent. The measurement code is the one place that imports both sides.
 - DeltaRecon stays as it is. If its protocol or one of its commands does not fit a core, write that down as a finding for the DeltaRecon repository instead of bending the adapter around it.
 - The default tests of an adapter run on a small history written for the tests. A test that needs the real clone carries the marker `real_core` and gets the clone through the fetch script.
-- Work on adapters, walks and case lists belongs to step 2: its commits carry `Step: 2`.
+- Work on adapters, walks and case lists belongs to step 2. Put `Step: 2` in the final paragraph
+  with all other Git trailers, with no blank line between them. After committing, check that
+  `git log -1 --format='%(trailers:key=Step,valueonly)'` prints `2`.
 - The cut rule is committed and pushed before the first walk of any stretch, so that the public history shows that the boundaries stood before the result of any walk. An adjustment changes only a target length; it is a commit of its own that states its reason and the numbers seen, at most one per core and before step 7.
 - The case lists of the held-back sets are written before step 7. The hash of each list is committed under `cases/`.
+- Derive the list from one walk per declared stage on all model points, holding the inputs of
+  state 0 of the stretch. For each state omitted at either end, keep the failed run under
+  `<stage>/did-not-run/<number>/` as described in the README. A shorter walk alone proves no failure.
+- An answer selects elements by revision and ID. Taken together in revision order from the older
+  end on the inputs of the walk, they must reproduce the newer end for the target quantity under
+  the case tolerance at every model point and period, including unchanged, added and removed
+  coordinates. No proper subset may do so. Every such selection is right, so the list holds no
+  model answer. Check inclusion-minimality across the whole case. A change and its later reversal
+  can cancel across revisions. Single omissions and group tests can disprove an answer, but
+  confirmation requires ruling out every proper subset. An incomplete check leaves the answer
+  unconfirmed. In DeltaRecon 3.5, `isolate` seeks a 1-minimal set within one revision. The rule for a
+  whole case is decided and the check is still to be built.
 - The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it. The held-back history is closed to it too: it reads no message and no diff of a revision in a measurement or acceptance stretch, neither in a clone nor on GitHub. So is the folder of the full clones, `../deltarecon-cores-clones`, apart from the full check of the cut rule. The clipped clones hold no held-back history and so guard against reading it by accident; the repositories of the cores are public, so this rule stays.

@@ -7,9 +7,10 @@ agent only reads: it selects from the diff hunks of a revision and never writes 
 analysis. The program decides whether an explanation is complete, never the agent.
 
 Status: the agent itself is not built yet. What the repository holds so far is the evidence the
-build rests on: an adapter that lets DeltaRecon run a core someone else wrote, and the cut
-rule, which says which part of the history of each core serves development and which part is
-held back.
+build rests on: an adapter that lets DeltaRecon run a core someone else wrote, the cut rule,
+which says which part of the history of each core serves development and which part is held
+back, and the scripts that derive the cases of a stretch from walks over it and make the clones
+to work on them.
 
 ## Limits
 
@@ -45,10 +46,10 @@ calls the model, DeltaRecon, the counter of the runs, and the probe of limit 4.
    case.
 
 Not built yet, besides the agent itself: the enclosure that blocks writing and network access, the
-probe that tests it, a clone for each case, and the agent's command to read model points. The
-clipped clones described below cannot stand in for the clone of a case. All of them end at the
-last state of the development stretch: a case that ends earlier would still show later
-revisions, and a held-back case is not in them.
+probe that tests it, and the agent's command to read model points. The clones of limit 9 can be
+made, see "The case lists"; no code gives them to an agent yet. The clipped clones described below
+cannot stand in for them. All of them end at the last state of the development stretch: a case
+that ends earlier would still show later revisions, and a held-back case is not in them.
 
 The model points of a GETTSIM state can be read today through DeltaRecon: `model-points` writes
 the tables of the state a run read, also with the rows of model points the run left out. Of these
@@ -67,12 +68,12 @@ recommendation.
 
 ## Folders
 
-A user of the agent needs three things. None of them is in the repository yet:
+A user of the agent needs three things. One of them is in the repository so far:
 
 | What | Where |
 |---|---|
 | The agent, the one installable package | not yet in the repository |
-| The script that turns a walk result into a case list | `cases/`, not yet in the repository |
+| The script that turns the walks over a stretch into a case list | `cases/case_list.py` |
 | The measurement code | not yet in the repository |
 
 Everything else is the evidence of this build: the material the agent is developed and
@@ -81,19 +82,21 @@ measured on.
 | What | Where |
 |---|---|
 | The adapter of each core: two classes for DeltaRecon's protocol, a worker, the stage lists, a domain text, the lock of the pinned environment, a fetch script. Three cores are planned; GETTSIM is the first. | `cores/<core>/` |
-| The cut rule (the stretches of each core by commit hash), the script that checks it and the script that makes the clipped clones | `cases/` |
-| The case lists of the development stretches, and the hash of each case list held back | `cases/`, not yet in the repository |
+| The cut rule (the stretches of each core by commit hash), the script that checks it, the script that makes the clipped clones and the script that makes the clones of the cases | `cases/` |
+| The case list of the development stretch of a core. GETTSIM has the first. | `cases/<core>/development.json` |
+| The hash of each case list held back | `cases/`, not yet in the repository |
 | The tests of the adapters | `tests/cores/<core>/` |
-| The tests of the cut rule | `tests/cases/` |
+| The tests of the cut rule and of the scripts in `cases/` | `tests/cases/` |
 
-Three folders are never committed: `repositories/` holds the clipped clones of the cores,
-`environments/` their pinned environments, and `runs/` the output of runs. A clipped clone ends
-at the last state of the development stretch of its core: it holds that state and its ancestors
-with every file, nothing later and no remote. The full clones lie outside the working tree, in
-the folder `deltarecon-cores-clones` beside the repository; the full check of the cut rule reads
-them. No file of a core is part of this repository. A core is named by repository URL and
-commit hash. The fetch script of its adapter makes its clipped clone; for a core without an
-adapter the clip script of the cut rule does, see "The cut rule".
+Four folders are never committed: `repositories/` holds the clipped clones of the cores,
+`environments/` their pinned environments, `runs/` the output of runs, and `case-clones/` the
+clones of the development cases. A clipped clone ends at the last state of the development
+stretch of its core: it holds that state and its ancestors with every file, nothing later and no
+remote. The full clones lie outside the working tree, in the folder `deltarecon-cores-clones`
+beside the repository; the full check of the cut rule reads them. No file of a core is part of
+this repository. A core is named by repository URL and commit hash. The fetch script of its
+adapter makes its clipped clone; for a core without an adapter the clip script of the cut rule
+does, see "The cut rule".
 
 The package of the agent and the folders `cores/` and `cases/` import nothing from each other.
 
@@ -179,6 +182,116 @@ uv run python cases/cut_rule.py --repositories ../deltarecon-cores-clones
 Names of cores as arguments restrict either script to these cores, for example
 `uv run python cases/cut_rule.py --development gettsim`.
 
+## The case lists
+
+A case list names the deviations of a stretch that the agent is given to explain. Nobody picks them:
+DeltaRecon walks the stretch, which runs every state of it, and a script derives the list from the
+walk results and the cut rule. Walk every stage the adapter declares, including those without a
+deviation. Use all model points and hold the input data of the first state of the stretch for every
+run. These commands walk one of the 16 stages of GETTSIM on its development stretch.
+
+```
+STAGE=gettsim_kiz
+OUT=runs/gettsim/development/$STAGE
+uv run deltarecon request --revision 1f11c71fc0f63f6160fbae065bb7bd73c6a6aaa3 --stage $STAGE \
+    --label first --run-id $STAGE-first --output $OUT/first/request.json \
+    --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
+uv run deltarecon run $OUT/first/request.json \
+    --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
+uv run deltarecon regression $OUT/first/run-record.json \
+    --revision a915aaed9539b6090d61d357af70584210e50d57 --label last --output $OUT/last \
+    --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
+uv run deltarecon walk $OUT/first/run-record.json $OUT/last/run/run-record.json --output $OUT/walk \
+    --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
+```
+
+`regression` ends with exit status 1 when the two ends deviate. The run id and the labels are part
+of the walk result, and a case list names each walk result by hash, so a walk that is to be compared
+with a list keeps them as they are here. Repeat the commands with each stage as `STAGE` before
+making the list and the clones.
+
+```
+uv run python cases/case_list.py gettsim development \
+    --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
+uv run python cases/case_clones.py cases/gettsim/development.json
+```
+
+`cases/case_list.py` requires one walk per declared stage and checks each walk against the recorded
+runs, the adapter and the first-parent chain of the stretch. A missing stage, a subset of model
+points or other input data stops the command before it writes a list. A walk must account for every
+state between its two ends. An inner state that did not run has a finding in the walk.
+
+If an end of the stretch does not run for a stage, walk from the first state that runs to the last
+one that runs. For **each** state outside this walk, keep the full run in
+`$OUT/did-not-run/<number>/`, numbered from 0 at the start of the stretch, without leading zeros.
+Keep `run-record.json` and the request and response it names. Only a run with outcome `failed` or
+`error` on that stage and revision, with all model points, no target and no enabled changes, counts
+as evidence. The script checks the hashes and the release identities. All these runs and both
+recorded ends of the walk still use the input data of state 0, even if it failed. To make a request
+for a later state on those inputs, use the adapter's `describe` with that state as `revision` and
+the commit of state 0 as `input_revision` for the `release` in the request before running it.
+
+The script compares the results of the two end states of each section of the cut rule without
+running the core. A case is one quantity of one stage that deviates between them. The quantities
+that deviate together share a `group`. A boundary whose state does not run for a stage moves, as the
+rule says, and the list names every failure and move. The merged sections of the rule stand in a list of their
+own. Per case the list gives the end states, the size of the deviation, the steps of the walk that
+change the quantity, the revisions that change the input data the walk holds, whose effect no result
+shows, and features that are counts alone. The steps are not the answer to a case: two of them may
+cancel each other. No commit message, author, file name or diff of a core enters the list. The
+module text of the script describes every member.
+
+One feature is the number of elements of each contributing revision: the changes inside it that a
+search can select, without those of the input data the walk holds. It says how much there is to
+search inside the revision, as the number of revisions does for the section. To count them the script
+asks the adapter which files the revision changes; that is why it takes `--engine` and
+`--engine-path` like the commands of DeltaRecon.
+
+[cases/gettsim/development.json](cases/gettsim/development.json) is the list of the development
+stretch of GETTSIM. It holds one case: in the first of the two sections one quantity of one of the
+16 stages deviates. The merged sections show the same deviation once more.
+
+The same walk results give the same bytes. The script writes a new list or accepts one that holds
+these bytes, and never replaces another. A list names the walk results and the cut rule by hash,
+DeltaRecon by commit, and the commit of this repository that last changed the script, the rule or
+the adapter; the script refuses to run while one of these three holds a change that is not
+committed. It cannot establish which commits of DeltaRecon and the adapter ran the walks. After a
+change of either that can move a result, walk again.
+
+`cases/case_clones.py` makes the clones of limit 9: one per state at which a case of the list ends,
+one over merged sections included, under its full hash in `case-clones/<core>/`. Such a clone holds
+that state and its ancestors with every file, nothing later and no remote. It is fetched from the
+clone of the core at hand, without network. As with the clipped clones, a right clone that exists is
+accepted and any other folder is refused with the reason.
+
+For a held-back stretch the walk folders, the list and the clones lie outside the working tree. Both
+scripts then have no default folders, refuse any of the three inside it, and read the full clone of
+the core. The first prints the number of cases and the hash of the list, the second the number of
+clones; only an error can name more, such as a stage or a state. DeltaRecon's `regression` prints
+what deviates and its `walk` every revision that contributes, so for a held-back stretch their output
+goes to files outside the working tree as well.
+
+## What counts as an explanation
+
+The rule is decided. The program that checks it, including how to run a selection across revisions,
+is still to be built.
+
+An answer selects elements by revision and element ID. Together they must reproduce the deviation
+of the whole case. Starting at the older end, take only those changes, in revision order, on the
+inputs of the walk. The target quantity must agree with the newer end under the case tolerance at
+every model point and period, including coordinates that did not change. Added and removed
+coordinates must match too. Equal sums alone prove nothing about the individual values.
+
+The selection must be inclusion-minimal. No proper subset may reproduce the case by the same test.
+Any selection meeting both conditions is right, so the list holds no model answer. A change and a
+later reversal can cancel across revisions. If leaving out both still explains the case, the answer
+with both fails even when leaving out either one alone would change the result.
+
+In DeltaRecon 3.5, `isolate` looks for a 1-minimal set within one revision. Testing single omissions or
+chosen groups can disprove an answer. To confirm it, the program must rule out every proper subset
+over the whole case. Use the same verifier for all methods. An incomplete proof leaves the
+answer unconfirmed and does not count as a success.
+
 ## Tests
 
 ```
@@ -188,9 +301,10 @@ uv run pytest -m real_core
 
 The first command runs the default suite. It reads no file of a core and uses no network: the
 adapter and its fetch script run on a small history with a stand-in core that the tests write,
-and the scripts of the cut rule on small histories of their own. The second command runs the
-tests on the real core; it makes the clipped clone and builds the environment by script when
-they are missing.
+and the scripts in `cases/` on small histories of their own, the case list on walks of a small core
+the tests bring along. The second command runs the tests on the real core, one walk over the
+development stretch included; it makes the clipped clone and builds the environment by script
+when they are missing.
 
 ## Licence
 

@@ -21,10 +21,12 @@ makes the same clone for GETTSIM, and each script accepts the result of the othe
 folder under the name of a core is never deleted, replaced or fetched into: the script names
 what is wrong with it and stops.
 
-The full clones, which the full check of the rule reads, are not made here: they lie outside
-the working tree, see the README. An error goes to standard error as a line that starts with
-``error:``, and the exit status is not 0. The script uses the standard library, the ``git``
-command and ``cut_rule.py`` beside it, and imports nothing from ``cores/``.
+``case_clones.py`` beside this script makes its clones, which end at the last state of a case,
+with the functions of this one: a ``Kind`` names what differs. The full clones, which the full
+check of the rule reads, are not made here: they lie outside the working tree, see the README.
+An error goes to standard error as a line that starts with ``error:``, and the exit status is
+not 0. The script uses the standard library, the ``git`` command and ``cut_rule.py`` beside it,
+and imports nothing from ``cores/``.
 """
 from __future__ import annotations
 
@@ -33,14 +35,26 @@ import os
 import shutil
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
-from typing import NoReturn
 
 import cut_rule
 
 RULE = cut_rule.RULE
 REPOSITORIES = cut_rule.REPOSITORIES
-BRANCH = "refs/heads/development"
+
+
+@dataclass(frozen=True)
+class Kind:
+    """A kind of clone that ends at one state: what it is called, its one branch, and what the state
+    it ends at is called."""
+
+    name: str
+    branch: str
+    last: str
+
+
+CLIPPED = Kind("clipped clone", "refs/heads/development", "the last development state")
 
 
 def text(done) -> str:
@@ -79,8 +93,8 @@ def alternate_entries(clone: Path) -> list[str]:
     return [line.strip() for line in written.splitlines() if line.strip() and not line.startswith("#")]
 
 
-def problem(clone: Path, last: str) -> str | None:
-    """What keeps the folder ``clone`` from being a right clipped clone that ends at ``last``, or
+def problem(clone: Path, last: str, kind: Kind = CLIPPED) -> str | None:
+    """What keeps the folder ``clone`` from being a right clone of ``kind`` that ends at ``last``, or
     None. Reads the clone only, without network."""
     try:
         cut_rule.require_own_git_folder(clone)
@@ -100,66 +114,77 @@ def problem(clone: Path, last: str) -> str | None:
         return f"it has the {'remote' if len(remotes) == 1 else 'remotes'} {', '.join(remotes)}"
     refs = [line.partition(" ") for line in text(git(clone, "for-each-ref", "--format=%(refname) %(objectname)"))
             .splitlines()]
-    others = [name for name, _, _ in refs if name != BRANCH]
+    others = [name for name, _, _ in refs if name != kind.branch]
     if others:
         named = ", ".join(others[:3]) + (f" and {len(others) - 3} more" if len(others) > 3 else "")
-        return f"it has the {'ref' if len(others) == 1 else 'refs'} {named} besides {BRANCH}"
+        return f"it has the {'ref' if len(others) == 1 else 'refs'} {named} besides {kind.branch}"
     if not refs:
-        return f"it has no ref {BRANCH}"
+        return f"it has no ref {kind.branch}"
     if refs[0][2] != last:
-        return f"its ref {BRANCH} is not at the last development state {last}"
+        return f"its ref {kind.branch} is not at {kind.last} {last}"
     head = git(clone, "symbolic-ref", "--quiet", "HEAD", check=False)
-    if head.returncode or text(head).strip() != BRANCH:
-        return f"its HEAD is not on {BRANCH}"
+    if head.returncode or text(head).strip() != kind.branch:
+        return f"its HEAD is not on {kind.branch}"
     complete = git(clone, "--no-replace-objects", "rev-list", "--objects", "--quiet", last, check=False)
     if complete.returncode:
         return f"it lacks objects of its history; Git says:\n{complete.stderr.decode('utf-8', 'replace').strip()}"
     later = cut_rule.later_commits(clone, last)
     if later:
-        return (f"it holds history after the last development state: {cut_rule.plural(later, 'commit')} that "
+        return (f"it holds history after {kind.last}: {cut_rule.plural(later, 'commit')} that "
                 f"{'is' if later == 1 else 'are'} neither that state nor one of its ancestors")
     return None
 
 
-def refuse(clone: Path, name: str, reason: str) -> NoReturn:
-    cut_rule.fail(f"{clone} is no clipped clone of {name} and stays as it is; move it away and run the script "
-                  f"again. What is wrong: {reason}")
+def is_there(clone: Path, name: str, last: str, kind: Kind = CLIPPED) -> bool:
+    """Whether the clone of the core ``name`` is there and right. Any other folder in its place stays
+    as it is and stops the script."""
+    if not os.path.lexists(clone):
+        return False
+    reason = problem(clone, last, kind)
+    if reason is not None:
+        cut_rule.fail(f"{clone} is no {kind.name} of {name} and stays as it is; move it away and run the script "
+                      f"again. What is wrong: {reason}")
+    return True
 
 
-def clip(name: str, core: dict, repositories: Path) -> str:
-    """Make the clipped clone of one core, or accept the one that is there; the line that reports it."""
-    clone, last, repository = repositories / name, core["development"]["last"], core["repository"]
-    if os.path.lexists(clone):
-        reason = problem(clone, last)
-        if reason is not None:
-            refuse(clone, name, reason)
-        return f"{name}: {clone} is a clipped clone that ends at {last}; it stays as it is"
+def make(clone: Path, name: str, last: str, repository: str, kind: Kind = CLIPPED) -> None:
+    """Make ``clone``, which is not there, from ``repository``: in a temporary folder beside it, renamed
+    once it is right."""
+    folder = clone.parent
     try:
-        repositories.mkdir(parents=True, exist_ok=True)
-        scratch = Path(tempfile.mkdtemp(prefix=f".{name}-", suffix=".clipping", dir=repositories))
+        folder.mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix=f".{clone.name}-", suffix=".clipping", dir=folder))
     except OSError as error:
-        cut_rule.fail(f"no folder can be made in {repositories}: {error.strerror or error}")
+        cut_rule.fail(f"no folder can be made in {folder}: {error.strerror or error}")
     try:
-        building = scratch / name  # made with the permissions a new folder gets, unlike the scratch folder
+        building = scratch / clone.name  # made with the permissions a new folder gets, unlike the scratch folder
         building.mkdir()
         # The branch is set as HEAD after the fetch: Git refuses to fetch into the branch HEAD is on.
         cut_rule.git(building, "init", "--quiet", "--initial-branch=main")
-        print(f"{name}: fetching {last} and its history from {repository}", flush=True)
         fetched = cut_rule.git(building, "fetch", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no",
-                               "--no-auto-maintenance", repository, f"{last}:{BRANCH}", check=False)
+                               "--no-auto-maintenance", repository, f"{last}:{kind.branch}", check=False)
         if fetched.returncode:
             cut_rule.fail(f"{last} cannot be fetched from {repository}; nothing is left at {clone}. Git says:\n"
                           f"{fetched.stderr.decode('utf-8', 'replace').strip()}")
-        cut_rule.git(building, "symbolic-ref", "HEAD", BRANCH)
-        reason = problem(building, last)
+        cut_rule.git(building, "symbolic-ref", "HEAD", kind.branch)
+        reason = problem(building, last, kind)
         if reason is not None:
-            cut_rule.fail(f"the clone fetched for {name} is no clipped clone; nothing is left at {clone}. "
+            cut_rule.fail(f"the clone fetched for {name} is no {kind.name}; nothing is left at {clone}. "
                           f"What is wrong: {reason}")
         if os.path.lexists(clone):  # a rename would replace an empty folder without a word
             cut_rule.fail(f"{clone} appeared during the fetch and stays as it is; the fetched clone is deleted")
         os.rename(building, clone)
     finally:
         shutil.rmtree(scratch)
+
+
+def clip(name: str, core: dict, repositories: Path) -> str:
+    """Make the clipped clone of one core, or accept the one that is there; the line that reports it."""
+    clone, last, repository = repositories / name, core["development"]["last"], core["repository"]
+    if is_there(clone, name, last):
+        return f"{name}: {clone} is a clipped clone that ends at {last}; it stays as it is"
+    print(f"{name}: fetching {last} and its history from {repository}", flush=True)
+    make(clone, name, last, repository)
     return f"{name}: made {clone}, a clipped clone that ends at {last}, the last state of the development stretch"
 
 
