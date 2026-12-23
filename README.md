@@ -84,7 +84,7 @@ measured on.
 | The adapter of each core: two classes for DeltaRecon's protocol, a worker, the stage lists, a domain text, the lock of the pinned environment, the scripts that fetch the clone and build the environment. Three cores are planned; GETTSIM and OasisLMF have theirs. | `cores/<core>/` |
 | What every adapter does without knowing its core: reading the clone, the release identities and the history, fetching the clone, building the environment | `cores/shared/` |
 | The cut rule (the stretches of each core by commit hash), the script that checks it, the script that makes the clipped clones and the script that makes the clones of the cases | `cases/` |
-| The case list of the development stretch of a core. GETTSIM has the first. | `cases/<core>/development.json` |
+| The case list of the development stretch of a core. GETTSIM and OasisLMF have theirs. | `cases/<core>/development.json` |
 | The hash of each case list held back | `cases/`, not yet in the repository |
 | The tests of the adapters and of the modules they share | `tests/cores/<core>/`, `tests/cores/shared/` |
 | The tests of the cut rule and of the scripts in `cases/` | `tests/cases/` |
@@ -251,8 +251,9 @@ uv run deltarecon walk $OUT/first/run-record.json $OUT/last/run/run-record.json 
 of the walk result, and a case list names each walk result by hash, so a walk that is to be compared
 with a list keeps them as they are here. Repeat the commands with each stage as `STAGE` before
 making the list and the clones. For another core take its stages, the two ends of its stretch from
-the cut rule and the two options of its adapter. The stretch of OasisLMF has not been walked yet, so
-this core has no list.
+the cut rule and the two options of its adapter. The nine stages of OasisLMF take about eight hours on
+24 threads. Stages do not depend on each other and may be walked at the same time, with `--workers`
+sharing the threads among them.
 
 ```
 uv run python cases/case_list.py gettsim development \
@@ -294,6 +295,13 @@ asks the adapter which files the revision changes; that is why it takes `--engin
 [cases/gettsim/development.json](cases/gettsim/development.json) is the list of the development
 stretch of GETTSIM. It holds one case: in the first of the two sections one quantity of one of the
 16 stages deviates. The merged sections show the same deviation once more.
+
+[cases/oasislmf/development.json](cases/oasislmf/development.json) is the list of the development
+stretch of OasisLMF. It holds three cases, all in `loss_il`: one in the first of the five sections of
+`oasislmf_insurance_conditions`, and one each in the second and the fourth of `oasislmf_insurance`. The
+other seven stages have none. One revision contributes to each case. Over the whole stretch both
+revisions of `oasislmf_insurance` contribute, and at one model point the later one takes back what the
+earlier one changed.
 
 The same walk results give the same bytes. The script writes a new list or accepts one that holds
 these bytes, and never replaces another. A list names the walk results and the cut rule by hash,
