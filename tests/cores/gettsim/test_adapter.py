@@ -1643,13 +1643,14 @@ def imported_modules(path: Path) -> set[str]:
 
 
 def test_the_modules_import_what_they_say():
-    """The adapter imports the protocol and the elements module of DeltaRecon, the stage lists and
-    the standard library; the stage lists, the fetch script and the build script the standard
-    library alone; the worker the standard library, pandas, PyYAML and the core. None imports the
-    agent."""
+    """The adapter imports the protocol module of DeltaRecon, the stage lists, the shared module
+    ``git_core`` and the standard library; the stage lists the standard library alone; the fetch
+    script and the build script the standard library and the shared module that does their work; the
+    worker the standard library, pandas, PyYAML and the core. None imports the agent."""
     standard = set(sys.stdlib_module_names) | {"__future__"}
     assert imported_modules(CORE / "gettsim_adapter.py") - standard == {
-        "degelmann.deltarecon.elements", "degelmann.deltarecon.protocol", "gettsim_stages"}
-    for name in ("gettsim_stages.py", "fetch.py", "build_environment.py"):
-        assert imported_modules(CORE / name) <= standard, name
+        "degelmann.deltarecon.protocol", "gettsim_stages", "git_core"}
+    for name, shared in (("gettsim_stages.py", set()), ("fetch.py", {"clone_fetch"}),
+                         ("build_environment.py", {"environment_build"})):
+        assert imported_modules(CORE / name) - standard == shared, name
     assert imported_modules(CORE / "gettsim_worker.py") - standard == {"pandas", "yaml", "gettsim"}

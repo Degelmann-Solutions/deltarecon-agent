@@ -82,10 +82,11 @@ measured on.
 | What | Where |
 |---|---|
 | The adapter of each core: two classes for DeltaRecon's protocol, a worker, the stage lists, a domain text, the lock of the pinned environment, a fetch script. Three cores are planned; GETTSIM is the first. | `cores/<core>/` |
+| What every adapter does without knowing its core: reading the clone, the release identities and the history, fetching the clone, building the environment | `cores/shared/` |
 | The cut rule (the stretches of each core by commit hash), the script that checks it, the script that makes the clipped clones and the script that makes the clones of the cases | `cases/` |
 | The case list of the development stretch of a core. GETTSIM has the first. | `cases/<core>/development.json` |
 | The hash of each case list held back | `cases/`, not yet in the repository |
-| The tests of the adapters | `tests/cores/<core>/` |
+| The tests of the adapters and of the modules they share | `tests/cores/<core>/`, `tests/cores/shared/` |
 | The tests of the cut rule and of the scripts in `cases/` | `tests/cases/` |
 
 Four folders are never committed: `repositories/` holds the clipped clones of the cores,
@@ -253,10 +254,10 @@ stretch of GETTSIM. It holds one case: in the first of the two sections one quan
 
 The same walk results give the same bytes. The script writes a new list or accepts one that holds
 these bytes, and never replaces another. A list names the walk results and the cut rule by hash,
-DeltaRecon by commit, and the commit of this repository that last changed the script, the rule or
-the adapter; the script refuses to run while one of these three holds a change that is not
-committed. It cannot establish which commits of DeltaRecon and the adapter ran the walks. After a
-change of either that can move a result, walk again.
+DeltaRecon by commit, and the commit of this repository that last changed the script, the rule, the
+adapter or the modules in `cores/shared/`; the script refuses to run while one of these holds a
+change that is not committed. It cannot establish which commits of DeltaRecon and the adapter ran
+the walks. After a change of either that can move a result, walk again.
 
 `cases/case_clones.py` makes the clones of limit 9: one per state at which a case of the list ends,
 one over merged sections included, under its full hash in `case-clones/<core>/`. Such a clone holds

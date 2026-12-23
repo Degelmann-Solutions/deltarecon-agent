@@ -5,13 +5,14 @@ Select it with
     --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
 
 It answers the protocol of DeltaRecon (``degelmann.deltarecon.protocol``) for the core
-``ttsim-dev/gettsim``. It uses the standard library, the protocol module and the elements
-module of DeltaRecon (``degelmann.deltarecon.elements``, which splits a revision and gives the
-content of a subset of it), the ``git`` command, and the two modules beside it:
-``gettsim_stages`` (what is computed from each table) and ``gettsim_worker`` (the script that
-computes). ``DOMAIN.md`` says what the results mean. The core
-itself is never imported here: it runs in a worker process in the pinned environment of the
-stretch. Nothing of DeltaRecon is changed.
+``ttsim-dev/gettsim``. It uses the standard library, the protocol module of DeltaRecon, the
+``git`` command, and three modules of this repository: ``git_core`` in ``cores/shared/``, which
+holds what every adapter does without knowing its core (reading the clone and the descriptor of
+the environment, release identities, the history, the files of a revision, the order of the
+checks in ``open`` and ``model_point_tables``), and, beside this one, ``gettsim_stages`` (what is
+computed from each table) and ``gettsim_worker`` (the script that computes). ``DOMAIN.md`` says
+what the results mean. The core itself is never imported here: it runs in a worker process in
+the pinned environment of the stretch. Nothing of DeltaRecon is changed.
 
 Stages
 ------
@@ -86,8 +87,9 @@ The pinned environment is ``environments/gettsim-development`` of this repositor
 ``build_environment.py``, or the folder the variable ``GETTSIM_ADAPTER_ENVIRONMENT`` names; a
 relative path counts from the folder DeltaRecon is called in.
 Its descriptor ``environment.json`` names the interpreter, the versions and the hash of the
-lock. A missing environment, or a descriptor that lacks one of them, is a usage error. The worker reports the versions it imports; when they are not
-those the release identity names, the run ends with the outcome ``error`` and names both.
+lock. A missing environment, or a descriptor that lacks one of them, is a usage error. The
+worker reports the versions it imports; when they are not those the release identity names, the
+run ends with the outcome ``error`` and names both.
 
 A row whose group raises in the core, or whose value is not a finite number, fails as a model
 point. Anything else that goes wrong in the worker ends the run with the outcome ``error``.
@@ -200,154 +202,55 @@ import json
 import os
 import re
 import subprocess
-import tempfile
-from contextlib import contextmanager
+import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from degelmann.deltarecon.elements import REVISION_ELEMENT, subset_contents
-from degelmann.deltarecon.protocol import (SCRATCH_PREFIX, ChangedFile, DomainReference, History,
-                                           ModelPointFailure, ModelPointTable, Rejection, Revision, RevisionFiles,
-                                           StageDeclaration, TableColumn, UsageError)
+from degelmann.deltarecon.protocol import (DomainReference, ModelPointFailure, ModelPointTable, Rejection,
+                                           StageDeclaration, TableColumn)
+
+# ``--engine-path`` names this folder alone; the modules every adapter shares lie beside it.
+SHARED = str(Path(__file__).resolve().parents[1] / "shared")
+if SHARED not in sys.path:
+    sys.path.append(SHARED)
 
 import gettsim_stages as declared
+import git_core
 
-# Part of ``engine_version``. Raise it with every change of the adapter, the worker or the stage
-# lists that can change a result: nothing else tells a record of the older code from a new one.
+# Part of ``engine_version``. Raise it with every change of the adapter, the worker, the stage lists or
+# the modules in ``cores/shared/`` that can change a result: nothing else tells a record of the older
+# code from a new one.
 ADAPTER_VERSION = "1"
-LOCK_DIGITS = 12  # how much of the SHA-256 of the environment's lock ``engine_version`` names
-SOURCE = "git"
 REPOSITORY_URL = "https://github.com/ttsim-dev/gettsim"
-CLONE_NAME = "gettsim"
 PACKAGE = "gettsim"                        # the folder of the core's package in its repository
 PARAMETER_FOLDER = "gettsim/parameters"
-KINDS = ("code_state", "parameter_set", "input_data")  # the kinds one revision fixes, in identity order
-STATE_KINDS = ("code_state", "parameter_set")          # the kinds that name the state commit
-REVISION_VALUE = re.compile(r"git:(?P<repository>[^@\s]+)@(?P<revision>[0-9a-f]{40})")
-FULL_HASH = re.compile(r"[0-9a-f]{40}")
-SHA256 = re.compile(r"[0-9a-f]{64}")
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORIES = ROOT / "repositories"
 ENVIRONMENT_VARIABLE = "GETTSIM_ADAPTER_ENVIRONMENT"
 DEFAULT_ENVIRONMENT = ROOT / "environments" / "gettsim-development"
-DESCRIPTOR = "environment.json"
 WORKER = Path(__file__).resolve().parent / "gettsim_worker.py"
-FETCH_HINT = "uv run python cores/gettsim/fetch.py"
-BUILD_HINT = "uv run python cores/gettsim/build_environment.py"
 # The reader grammar of the number format of DeltaRecon: a person and a year of a model point
 # table are read under it.
 READER_NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 BLANKS = " \t"  # a line of these alone is skipped, as pandas skips it
 
-
-# --- the clone -----------------------------------------------------------------------------
-
-
-def _git(git_dir: Path, *arguments: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
-    """Run ``git`` on the repository ``git_dir``, reading only: no configuration of the user or
-    the system, no replace references, no lazy fetch, no prompt, no lock."""
-    environment = {"PATH": os.environ.get("PATH", os.defpath), "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1",
-                   "GIT_CONFIG_GLOBAL": os.devnull, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1",
-                   "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
-    try:
-        return subprocess.run(["git", f"--git-dir={git_dir}", *arguments], input=stdin, capture_output=True,
-                              env=environment)
-    except FileNotFoundError:
-        raise UsageError("the git command is not found; the GETTSIM adapter reads its clone with it") from None
+CORE = git_core.GitCore(
+    name="GETTSIM", adapter=f"gettsim-adapter {ADAPTER_VERSION}", repository_url=REPOSITORY_URL, clone_name="gettsim",
+    kinds=("code_state", "parameter_set", "input_data"), state_kinds=("code_state", "parameter_set"),
+    folders=(PACKAGE,), environment_variable=ENVIRONMENT_VARIABLE,
+    fetch_hint="uv run python cores/gettsim/fetch.py",
+    build_hint="uv run python cores/gettsim/build_environment.py")
+# The shared parts under the names this module and its tests call them by.
+DESCRIPTOR = git_core.DESCRIPTOR
+_versions, _clone, _tree, _blobs = git_core.versions, CORE.clone, CORE.tree, CORE.blobs
 
 
-def _clone(repositories: Path) -> Path:
-    """The Git folder of the clone below ``repositories``. It is named explicitly, so that Git
-    never looks for a repository in a folder above."""
-    clone = Path(repositories).resolve() / CLONE_NAME
-    if (clone / ".git").exists():
-        git_dir = clone / ".git"
-    elif (clone / "HEAD").is_file() and (clone / "objects").is_dir():
-        git_dir = clone
-    else:
-        raise Rejection("unknown_reference", f"There is no clone of {REPOSITORY_URL} at {clone}. "
-                        f"Create it with: {FETCH_HINT}")
-    if _git(git_dir, "rev-parse", "--git-dir").returncode:
-        raise Rejection("unknown_reference", f"The clone at {clone} cannot be read as a Git repository.")
-    return git_dir
+def _environment() -> git_core.Environment:
+    """The pinned environment: the folder the variable names, else the one of this repository."""
+    return CORE.environment(DEFAULT_ENVIRONMENT)
 
 
-def _is_commit(git_dir: Path, revision: str) -> bool:
-    return bool(FULL_HASH.fullmatch(revision)) and not _git(git_dir, "cat-file", "-e",
-                                                            f"{revision}^{{commit}}").returncode
-
-
-def _require_commit(git_dir: Path, revision: str) -> None:
-    if not _is_commit(git_dir, revision):
-        raise Rejection("unknown_reference", f"The clone of {REPOSITORY_URL} holds no commit {revision}.")
-
-
-def _named_commit(git_dir: Path, name: str) -> str:
-    """The full hash of the commit ``name`` names, as Git reads a revision."""
-    done = _git(git_dir, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
-    revision = done.stdout.decode("ascii", "replace").strip()
-    if not name or done.returncode or not FULL_HASH.fullmatch(revision):
-        raise Rejection("unknown_reference", f"The clone of {REPOSITORY_URL} holds no commit named {name!r}.")
-    return revision
-
-
-def _refuse_cut_off(git_dir: Path, repositories: Path) -> None:
-    """A shallow clone lacks parents, so its main line would end early."""
-    if _git(git_dir, "rev-parse", "--is-shallow-repository").stdout.strip() == b"true":
-        raise UsageError(f"the history of the clone of {REPOSITORY_URL} is cut off (a shallow clone); the "
-                         f"history of revisions is read from a complete clone. Move "
-                         f"{Path(repositories).resolve() / CLONE_NAME} away and make the clone with: {FETCH_HINT}")
-
-
-def _touched(git_dir: Path, parent: str, revision: str) -> dict[str, bool]:
-    """The paths that differ between the commit ``revision`` and ``parent``, without rename detection,
-    each with whether its content differs: it does not where the mode of the file alone changed."""
-    done = _git(git_dir, "diff-tree", "-r", "--no-renames", "--raw", "--no-abbrev", "-z", parent, revision)
-    if done.returncode:
-        raise Rejection("unknown_reference", f"The difference of the commit {revision} to its first "
-                        "parent cannot be read.")
-    # One entry is two fields: ":<mode> <mode> <object id> <object id> <status>" and the path.
-    fields = done.stdout.split(b"\0")
-    touched = {}
-    for head, path in zip(fields[::2], fields[1::2]):
-        _old_mode, _new_mode, before, after, _status = head.split(b" ")
-        touched[path.decode("utf-8", "replace")] = before != after
-    return touched
-
-
-def _tree(git_dir: Path, revision: str, path: str) -> dict[str, tuple[str, str]]:
-    """Mode and object id of every file of the commit ``revision`` at or below ``path``."""
-    done = _git(git_dir, "ls-tree", "-r", "-z", "--full-tree", revision, "--", path)
-    if done.returncode:
-        raise Rejection("unknown_reference", f"The tree of the commit {revision} cannot be read.")
-    files = {}
-    for entry in done.stdout.split(b"\0"):
-        if entry:
-            head, _, name = entry.partition(b"\t")
-            mode, _kind, object_id = head.decode("ascii").split(" ")
-            files[name.decode("utf-8", "replace")] = (mode, object_id)
-    return files
-
-
-def _require_regular(revision: str, files: dict[str, tuple[str, str]]) -> None:
-    """Every entry of ``files`` is a regular file a run can restore."""
-    for path, (mode, _) in files.items():
-        if mode not in ("100644", "100755") or "\\" in path or any(
-                part in ("", ".", "..", ".git") for part in path.split("/")):
-            raise Rejection("unknown_reference", f"The commit {revision} holds {path}, which is not a regular "
-                            "file; the adapter restores regular files only.")
-
-
-def _require_contents(git_dir: Path, object_ids, commits: str) -> None:
-    """The clone holds the content of every object of ``object_ids``, files of ``commits``."""
-    wanted = sorted(set(object_ids))
-    answer = _git(git_dir, "cat-file", "--batch-check", stdin="".join(f"{i}\n" for i in wanted).encode("ascii"))
-    absent = [line.split()[0] for line in answer.stdout.decode("ascii", "replace").splitlines()
-              if line.endswith(" missing")]
-    if answer.returncode or absent:
-        raise Rejection("unknown_reference", f"The clone of {REPOSITORY_URL} does not hold the content of "
-                        f"{len(absent)} files of the commits {commits}; move it away and make it again with: "
-                        f"{FETCH_HINT}")
+# --- the names of a state --------------------------------------------------------------------
 
 
 def _translator(git_dir: Path, revision: str, renames):
@@ -355,7 +258,7 @@ def _translator(git_dir: Path, revision: str, renames):
     revision is ``revision`` or one of its ancestors. The rule of a whole state, and the fallback
     of a subset state."""
     applied = [rename for rename in renames
-               if _git(git_dir, "merge-base", "--is-ancestor", rename.revision, revision).returncode == 0]
+               if CORE.git(git_dir, "merge-base", "--is-ancestor", rename.revision, revision).returncode == 0]
 
     def translate(name: str) -> str:
         for rename in applied:
@@ -393,22 +296,6 @@ def _by_content(stands, fallback):
     return translate
 
 
-def _blobs(git_dir: Path, object_ids: list[str]) -> list[bytes]:
-    """The content of each object, in the given order."""
-    done = _git(git_dir, "cat-file", "--batch", stdin="".join(f"{i}\n" for i in object_ids).encode("ascii"))
-    contents, output, position = [], done.stdout, 0
-    for object_id in object_ids:
-        end = output.find(b"\n", position)
-        head = output[position:end].decode("ascii", "replace").split(" ") if end >= 0 else []
-        if done.returncode or len(head) != 3 or head[0] != object_id:
-            raise RuntimeError(f"the clone of {REPOSITORY_URL} does not hold the object {object_id}; "
-                               f"move it away and make it again with: {FETCH_HINT}")
-        size = int(head[2])
-        contents.append(output[end + 1:end + 1 + size])
-        position = end + 1 + size + 1
-    return contents
-
-
 def path_class(path: str) -> str | None:
     """The class of a path of the repository: ``data``, ``parameter``, ``code``, or none."""
     folder, _, name = path.rpartition("/")
@@ -419,137 +306,6 @@ def path_class(path: str) -> str | None:
     if path.startswith(f"{PACKAGE}/") and name.endswith(".py") and not path.startswith(f"{PACKAGE}/tests/"):
         return "code"
     return None
-
-
-# --- the pinned environment ----------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Environment:
-    """The pinned environment as its descriptor names it."""
-
-    interpreter: Path
-    python: str
-    modules: dict[str, str]
-    lock: str  # the SHA-256 of the lock the environment was built from
-
-    @property
-    def versions(self) -> str:
-        return _versions(self.python, self.modules)
-
-    @property
-    def engine_version(self) -> str:
-        return f"gettsim-adapter {ADAPTER_VERSION}, {self.versions}, lock {self.lock[:LOCK_DIGITS]}"
-
-
-def _versions(python, modules) -> str:
-    named = [f"{name} {version if version is not None else 'not importable'}"
-             for name, version in (modules or {}).items()]
-    return ", ".join([f"Python {python}", *named])
-
-
-def _environment() -> Environment:
-    """The pinned environment: the folder the variable names, else the one of this repository."""
-    # Resolved, because the worker runs in another folder. The interpreter is not: behind the
-    # symbolic link of a virtual environment lies a Python without its packages.
-    folder = Path(os.environ.get(ENVIRONMENT_VARIABLE) or DEFAULT_ENVIRONMENT).resolve()
-    path = folder / DESCRIPTOR
-    try:
-        document = json.loads(path.read_text("utf-8"))
-        interpreter = folder / document["interpreter"]
-        python, modules, lock = document["python"], document["modules"], document["lock_sha256"]
-        if not isinstance(python, str) or not isinstance(modules, dict) or not all(
-                isinstance(version, str) for version in modules.values()):
-            raise ValueError("python is a text and modules a mapping of texts")
-        if not isinstance(lock, str) or not SHA256.fullmatch(lock):
-            raise ValueError("lock_sha256 is the SHA-256 of the lock, 64 lowercase hexadecimal digits")
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        raise UsageError(f"the pinned environment has no readable descriptor {path} "
-                         f"({type(error).__name__}: {error}); build it with: {BUILD_HINT}") from None
-    if not interpreter.is_file():
-        raise UsageError(f"the pinned environment {folder} names the interpreter {interpreter}, which is no "
-                         f"file; build it with: {BUILD_HINT}")
-    return Environment(interpreter, python, dict(modules), lock)
-
-
-# --- release identities --------------------------------------------------------------------
-
-
-def _reference(revision: str) -> str:
-    return f"{SOURCE}:{REPOSITORY_URL}@{revision}"
-
-
-def _references(revision: str, input_revision: str, engine_version: str) -> list[dict]:
-    value = _reference(revision)
-    return [{"kind": "code_state", "value": value}, {"kind": "parameter_set", "value": value},
-            {"kind": "input_data", "value": _reference(input_revision)},
-            {"kind": "engine_version", "value": engine_version}]
-
-
-def _named_revision(value: str) -> str:
-    """The commit hash a reference value names."""
-    match = REVISION_VALUE.fullmatch(value)
-    if not match:
-        raise Rejection("unknown_reference", "A release is named by a value of the form "
-                        "git:<repository URL>@<full commit hash>, the hash as 40 lowercase hexadecimal digits.")
-    if match["repository"] != REPOSITORY_URL:
-        raise Rejection("unknown_reference", f"The adapter knows no repository {match['repository']}; "
-                        f"it knows {REPOSITORY_URL}.")
-    return match["revision"]
-
-
-def _values(release: dict, kinds) -> dict[str, str]:
-    """The one value of each kind of ``kinds`` in ``release``; none of them names an artifact."""
-    named = [reference for reference in release["references"] if reference["kind"] in kinds]
-    if sorted(reference["kind"] for reference in named) != sorted(kinds):
-        raise Rejection("unknown_reference", "The release identity holds exactly one reference of each kind "
-                        f"{', '.join(kinds)}; of these it holds "
-                        f"{', '.join(sorted(r['kind'] for r in named)) or 'none'}.")
-    if any("artifact" in reference for reference in named):
-        raise Rejection("unknown_reference", "A reference of the release identity names an artifact; "
-                        "the adapter resolves references without an artifact only.")
-    return {reference["kind"]: reference["value"] for reference in named}
-
-
-def _state_revision(release: dict) -> str:
-    """The state commit of an identity: the one ``code_state`` and ``parameter_set`` name. No other
-    reference is read."""
-    values = _values(release, STATE_KINDS)
-    if values["code_state"] != values["parameter_set"]:
-        raise Rejection("unknown_reference", "The references of the kinds code_state and parameter_set "
-                        "name more than one revision.")
-    return _named_revision(values["code_state"])
-
-
-def _recorded(release: dict) -> tuple[str, str]:
-    """The state commit and the input-data commit of a recorded identity. Only the three references
-    that name them are read and checked: the identity may name another ``engine_version``, none,
-    or a kind this adapter does not record."""
-    return _state_revision(release), _named_revision(_values(release, ("input_data",))["input_data"])
-
-
-def _present(release: dict, engine_version: str) -> tuple[str, str]:
-    """The state commit and the input-data commit of an identity that holds the four references
-    and nothing else, and names the present ``engine_version``."""
-    kinds = sorted(reference["kind"] for reference in release["references"])
-    if kinds != sorted([*KINDS, "engine_version"]):
-        raise Rejection("unknown_reference", "The release identity holds exactly one reference of each kind "
-                        f"{', '.join(KINDS)}, and engine_version; it holds {', '.join(kinds)}.")
-    named = _values(release, ("engine_version",))["engine_version"]
-    if named != engine_version:
-        raise Rejection("unknown_reference", f"The release identity names the engine_version {named!r}; "
-                        f"this adapter with its pinned environment is {engine_version!r}.")
-    return _recorded(release)
-
-
-def _refuse_foreign(enabled: list[dict]) -> None:
-    """A revision of another history source is a change this adapter cannot realise; it is refused
-    before anything else is read."""
-    foreign = [change["id"] for change in enabled
-               if change["realisation"]["type"] == "revision" and change["realisation"]["source"] != SOURCE]
-    if foreign:
-        raise Rejection("unsupported_realisation", f"The change {foreign[0]} is a revision of another history "
-                        f"source than {SOURCE}, which the GETTSIM adapter cannot realise.", change_ids=foreign)
 
 
 # --- a state ---------------------------------------------------------------------------------
@@ -566,17 +322,26 @@ class State:
     table: str
     at_code: object   # the name of the first state as the code of the state has it
     at_data: object   # the same for the table of the state
+    tables: tuple[str, ...]  # the paths of the table of the stage under each file name it has had
+
+    def object_id(self, path: str) -> str | None:
+        """The object id of a file as the run computes from it, ``None`` when there is none: the table
+        of the stage is the one of the input-data commit the worker reads, never the copy in the
+        package of the state commit."""
+        if path in self.tables:
+            return self.table if path == f"{declared.TABLE_FOLDER}/{self.table_file}" else None
+        return self.package.get(path)
 
 
 def _locate(git_dir: Path, stage: declared.Stage, revision: str, input_revision: str) -> State:
     """The files of the state. Raises ``unknown_reference`` when a commit, the package, the table,
     or the content of a file is not there."""
     for commit in (revision, input_revision):
-        _require_commit(git_dir, commit)
+        CORE.require_commit(git_dir, commit)
     files = _tree(git_dir, revision, PACKAGE)
     if f"{PACKAGE}/__init__.py" not in files:
         raise Rejection("unknown_reference", f"The commit {revision} holds no package {PACKAGE}/.")
-    _require_regular(revision, files)
+    CORE.require_regular(revision, files)
     at_data = _translator(git_dir, input_revision, declared.COLUMN_RENAMES)
     table_file = _translator(git_dir, input_revision, declared.TABLE_RENAMES)(stage.file)
     table_path = f"{declared.TABLE_FOLDER}/{table_file}"
@@ -585,12 +350,12 @@ def _locate(git_dir: Path, stage: declared.Stage, revision: str, input_revision:
         raise Rejection("unknown_reference", f"The commit {input_revision} lacks the table {table_path} of the "
                         f"stage {stage.id}.")
     package = {path: object_id for path, (_, object_id) in files.items()}
-    _require_contents(git_dir, [*package.values(), found[table_path][1]], f"{revision} and {input_revision}")
+    CORE.require_contents(git_dir, [*package.values(), found[table_path][1]], f"{revision} and {input_revision}")
     return State(package, table_file, found[table_path][1],
-                 _translator(git_dir, revision, declared.COLUMN_RENAMES), at_data)
+                 _translator(git_dir, revision, declared.COLUMN_RENAMES), at_data, tuple(_table_paths(stage)))
 
 
-def _job(stage: declared.Stage, state: State, environment: Environment, scratch: Path) -> dict:
+def _job(stage: declared.Stage, state: State, environment: git_core.Environment, scratch: Path) -> dict:
     """The job of the worker: where the state lies and what the stage computes, in the names of
     the two commits."""
     code, data = state.at_code, state.at_data
@@ -675,7 +440,7 @@ def _contents(git_dir: Path, stage: declared.Stage, state: State, changed: dict[
     return state, files, table
 
 
-def _compute(git_dir: Path, stage: declared.Stage, state: State, environment: Environment,
+def _compute(git_dir: Path, stage: declared.Stage, state: State, environment: git_core.Environment,
              scratch: Path, changed: dict[str, bytes | None] | None = None) -> dict:
     """Restore the state into ``scratch``, with the contents ``changed`` laid over it (see
     ``_subset``), run the worker there, and return its result."""
@@ -786,15 +551,14 @@ class GettsimSession:
         return self._parameters
 
 
-class GettsimAdapter:
+class GettsimAdapter(git_core.GitAdapter):
     """The adapter of the GETTSIM core. One worker process computes a state; the worker count is
     accepted and ignored."""
 
+    core = CORE
     stages = {stage.id: StageDeclaration(DomainReference(f"deltarecon-agent/{stage.id}", "1"), stage.targets)
               for stage in declared.STAGES.values()}
-    realisations = frozenset({"revision", REVISION_ELEMENT})
-    determines = frozenset(KINDS)
-    holdable = {"input_data": frozenset({"data"})}  # the table of the stage, the class ``data``
+    determines = frozenset(CORE.kinds)
 
     def __init__(self, workers=None):
         """``workers`` is the worker count of the command line; it is not used."""
@@ -802,169 +566,26 @@ class GettsimAdapter:
     def repositories_folder(self, given) -> Path:
         return Path(given) if given is not None else REPOSITORIES
 
-    # --- release identities ----------------------------------------------------------------
+    def path_class(self, path) -> str | None:
+        return path_class(path)
 
-    def describe(self, stage, label, revision, options, repositories, input_revision=None) -> dict:
-        if options:
-            raise UsageError(f"the GETTSIM adapter takes no --engine-option, not {sorted(options)[0]!r}")
-        environment = _environment()
-        commit = _named_commit(_clone(repositories), revision)
-        return {"label": label,
-                "references": _references(commit, input_revision or commit, environment.engine_version)}
+    def uses(self, stage, path) -> bool:
+        return _uses(declared.STAGES[stage], path)
 
-    def resolve(self, stage, release, repositories) -> None:
-        revision, input_revision = _present(release, _environment().engine_version)
-        _locate(_clone(repositories), declared.STAGES[stage], revision, input_revision)
+    def environment(self) -> git_core.Environment:
+        return _environment()
 
-    def input_revision(self, release) -> str:
-        return _recorded(release)[1]
+    def locate(self, git_dir, stage, revision, input_revision) -> State:
+        return _locate(git_dir, declared.STAGES[stage], revision, input_revision)
 
-    def state_release(self, base, revision, hold, repositories) -> dict:
-        state, input_revision = _recorded(base)
-        if revision is not None:
-            state, input_revision = revision, (input_revision if "input_data" in hold else revision)
-        return {"label": base["label"],
-                "references": _references(state, input_revision, _environment().engine_version)}
-
-    # --- the history -----------------------------------------------------------------------
-
-    @staticmethod
-    def _main_line(older, newer, repositories) -> tuple[Path, list[str]]:
-        """The Git folder of the clone, and the first-parent chain between the state commits of two
-        identities, oldest first: the older commit, then every revision up to the newer one."""
-        old, new = _state_revision(older), _state_revision(newer)
-        git_dir = _clone(repositories)
-        _refuse_cut_off(git_dir, repositories)
-        for revision in (old, new):
-            _require_commit(git_dir, revision)
-        listed = _git(git_dir, "rev-list", "--first-parent", new)
-        if listed.returncode:
-            raise Rejection("unknown_reference", f"The history of the commit {new} cannot be read.")
-        line = listed.stdout.decode("ascii").split()
-        if old not in line:
-            raise Rejection("unrelated_revisions", f"The revision {old} does not lie on the main line of "
-                            f"{new}: it is not reached from it by first parents. Name the older "
-                            "result first; a revision inside a merged branch is no point of the main line.")
-        return git_dir, line[:line.index(old) + 1][::-1]
-
-    def history(self, older, newer, repositories) -> History:
-        git_dir, line = self._main_line(older, newer, repositories)
-        revisions = []
-        for parent, revision, commit in zip(line, line[1:], _blobs(git_dir, line[1:])):
-            # The message is everything after the first empty line of the commit object.
-            _, separator, message = commit.partition(b"\n\n")
-            classes = {path_class(path) for path in _touched(git_dir, parent, revision)}
-            revisions.append(Revision(revision, message.decode("utf-8", "replace") if separator else "",
-                                      frozenset(classes - {None})))
-        return History(SOURCE, line[0], line[-1], tuple(revisions))
-
-    def stage_classes(self, stage, older, newer, repositories) -> dict[str, frozenset[str]]:
-        """Per revision of ``history`` the classes of the paths whose content it changes and the stage
-        uses: those of the files ``revision_files`` gives for it. A revision without one is not named."""
-        git_dir, line = self._main_line(older, newer, repositories)
-        declaration, named = declared.STAGES[stage], {}
-        for parent, revision in zip(line, line[1:]):
-            classes = {path_class(path) for path, changed in _touched(git_dir, parent, revision).items()
-                       if changed and _uses(declaration, path)}
-            if classes:
-                named[revision] = frozenset(classes)
-        return named
-
-    def revision_files(self, stage, revision, repositories) -> RevisionFiles:
-        """The files the commit ``revision`` names changes against its first parent, for ``stage``.
-
-        ``revision`` is read as ``describe`` reads it. The files are those of the classes
-        ``code`` and ``parameter``, and the table of the stage under each of its file names. A path
-        without a class, a table of another stage, and a path whose content is the same in both
-        commits are left out. Both trees are checked as a run restores them."""
-        git_dir = _clone(repositories)
-        _refuse_cut_off(git_dir, repositories)
-        commit = _named_commit(git_dir, revision)
-        listed = _git(git_dir, "rev-list", "--first-parent", "--max-count=2", commit)
-        line = listed.stdout.decode("ascii", "replace").split()
-        if listed.returncode or not line:
-            raise Rejection("unknown_reference", f"The history of the commit {commit} cannot be read.")
-        if len(line) == 1:
-            raise Rejection("unknown_reference", f"The commit {commit} is the first one of the history; there is "
-                            "no state before it.")
-        parent = line[1]
-        trees = {name: _tree(git_dir, name, PACKAGE) for name in (parent, commit)}
-        for name, files in trees.items():
-            _require_regular(name, files)
-        _require_contents(git_dir, [object_id for files in trees.values() for _, object_id in files.values()],
-                          f"{parent} and {commit}")
-        before, after = ({path: object_id for path, (_, object_id) in trees[name].items()} for name in (parent, commit))
-        differences = _touched(git_dir, parent, commit)
-        touched = sorted(differences)
-        used = [path for path in touched if differences[path] and _uses(declared.STAGES[stage], path)]
-
-        def contents(ids: dict[str, str]) -> dict[str, bytes]:
-            paths = [path for path in used if path in ids]
-            return dict(zip(paths, _blobs(git_dir, [ids[path] for path in paths])))
-
-        old, new = contents(before), contents(after)
-        return RevisionFiles(SOURCE, parent, commit,
-                             tuple(ChangedFile(path, path_class(path), old.get(path), new.get(path)) for path in used),
-                             tuple(path for path in touched if path not in used))
-
-    # --- a release state -------------------------------------------------------------------
-
-    def _state(self, stage, revision, input_revision, enabled, repositories, hold):
-        """The state of ``open`` and ``model_point_tables``, from the state commit and the
-        input-data commit of the release: the Git folder of the clone, the stage, the files of the
-        state, and the content of each file the enabled elements of one revision touch, empty
-        without an element. Raises the rejections that follow the identity, in the order of
-        ``open``, and a ``RuntimeError`` when the state after the last enabled revision cannot be
-        restored."""
-        git_dir = _clone(repositories)
+    def session(self, git_dir, stage, state, environment, scratch, changed) -> GettsimSession:
         declaration = declared.STAGES[stage]
-        state = _locate(git_dir, declaration, revision, input_revision)
-        tables, table_path = _table_paths(declaration), f"{declared.TABLE_FOLDER}/{state.table_file}"
+        return GettsimSession(declaration, _compute(git_dir, declaration, state, environment, scratch, changed),
+                              scratch)
 
-        def base_content(path: str) -> bytes | None:
-            """A file of the release as the run computes from it: the table of the stage is the one of
-            the input-data commit the worker reads, never the copy in the package of the state commit."""
-            if path in tables:
-                return _blobs(git_dir, [state.table])[0] if path == table_path else None
-            return _blobs(git_dir, [state.package[path]])[0] if path in state.package else None
-
-        # A set that mixes elements with revisions is refused here, before the revisions.
-        changed = subset_contents(enabled, SOURCE, lambda name: self.revision_files(stage, name, repositories),
-                                  base_content)
-        revisions = [change for change in enabled if change["realisation"]["type"] == "revision"]
-        if revisions:  # the state after the last enabled revision; the state of the request is the base
-            for change in revisions:
-                if not _is_commit(git_dir, change["realisation"]["revision"]):
-                    raise Rejection("invalid_manifest", f"The change {change['id']} names the revision "
-                                    f"{change['realisation']['revision']!r}, which is no commit of the clone.",
-                                    change_ids=[change["id"]])
-            last = revisions[-1]["realisation"]["revision"]
-            try:
-                state = _locate(git_dir, declaration, last, input_revision if "input_data" in hold else last)
-            except Rejection as rejection:  # the request is accepted; the state cannot be restored
-                raise RuntimeError(rejection.message) from None
-        return git_dir, declaration, state, changed
-
-    @contextmanager
-    def open(self, stage, release, enabled, manifest_dir, repositories, hold=frozenset()):
-        _refuse_foreign(enabled)
-        environment = _environment()
-        revision, input_revision = _present(release, environment.engine_version)
-        git_dir, declaration, state, changed = self._state(stage, revision, input_revision, enabled, repositories,
-                                                           hold)
-        with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
-            folder = Path(scratch)
-            yield GettsimSession(declaration, _compute(git_dir, declaration, state, environment, folder, changed),
-                                 folder)
-
-    def model_point_tables(self, stage, release, enabled, manifest_dir, repositories,
-                           hold=frozenset()) -> tuple[ModelPointTable, ...]:
-        """The model point table of the state ``open`` restores for the same arguments; see "Model
-        point tables". The identity is read as ``state_release`` reads it; no environment is read,
-        no worker is started, and nothing is written."""
-        _refuse_foreign(enabled)
-        revision, input_revision = _recorded(release)
-        git_dir, declaration, state, changed = self._state(stage, revision, input_revision, enabled, repositories,
-                                                           hold)
+    def tables(self, git_dir, stage, state, changed) -> tuple[ModelPointTable, ...]:
+        """The one table of the stage. The package of the state commit is read only when elements are
+        enabled; see "Model point tables"."""
+        declaration = declared.STAGES[stage]
         state, _, table = _contents(git_dir, declaration, state, changed, package=False)
         return (model_point_table(declaration, table, state.at_data),)
