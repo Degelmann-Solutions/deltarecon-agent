@@ -54,6 +54,9 @@ class Pinned:
     cut_off: str                        # no distribution published later, nor a tool one is built with
     exceptions: tuple[str, ...] = ()    # ``<distribution>=<time>``: the later time of one distribution
     further: Mapping[str, str] = field(default_factory=dict)  # further members of the descriptor
+    # Called before anything is created or replaced: stops the script when the machine lacks what the
+    # build needs. An environment that is accepted as it is needs nothing.
+    require: Callable[[], None] = lambda: None
     # Called with the environment folder and its interpreter when the lock is installed: adds what the
     # core needs beside it, and stops the script when something is missing.
     finish: Callable[[Path, Path], None] = lambda folder, interpreter: None
@@ -92,6 +95,7 @@ def build(pinned: Pinned, environments: Path, rebuild: bool) -> Path:
             return folder
         source = "lock" if "lock_sha256" in other else other[0]
         fail(f"{folder} exists and was not built from the present {source}; replace it with --rebuild")
+    pinned.require()
     if folder.exists():
         shutil.rmtree(folder)
     environments.mkdir(parents=True, exist_ok=True)

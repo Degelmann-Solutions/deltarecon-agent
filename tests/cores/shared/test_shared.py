@@ -146,6 +146,24 @@ def test_an_environment_that_exists_is_accepted_or_refused_and_replaced_on_deman
     assert len(commands) > ran and not (folder / "kept").exists()
 
 
+def test_a_machine_that_lacks_what_the_build_needs_is_refused_before_anything_is_replaced(commands, tmp_path):
+    """The check of the script runs when an environment is made or replaced, not for one that is accepted."""
+    environments = tmp_path / "environments"
+
+    def lacking() -> None:
+        environment_build.fail("there is no compiler")
+
+    with pytest.raises(SystemExit, match="error: there is no compiler"):
+        environment_build.build(pinned(tmp_path, require=lacking), environments, rebuild=False)
+    assert commands == [] and not environments.exists()
+    folder = environment_build.build(pinned(tmp_path), environments, rebuild=False)
+    ran = len(commands)
+    assert environment_build.build(pinned(tmp_path, require=lacking), environments, rebuild=False) == folder
+    with pytest.raises(SystemExit, match="error: there is no compiler"):
+        environment_build.build(pinned(tmp_path, require=lacking), environments, rebuild=True)
+    assert len(commands) == ran and (folder / environment_build.DESCRIPTOR).is_file()
+
+
 def test_another_python_is_refused_and_leaves_no_descriptor(commands, tmp_path):
     build = environment_build.Pinned(name="some-core", python="3.8.19", modules=("one",),
                                      lock=pinned(tmp_path).lock, cut_off="2021-02-28T00:00:00Z")

@@ -54,7 +54,8 @@ runs/
 # Clones that end at the last state of a case, built by script (cases/case_clones.py)
 /case-clones/
 
-# Pinned environments of the cores, built by script (cores/<core>/build_environment.py)
+# Pinned environments of the cores, built by script (cores/<core>/build_environment.py). The OasisLMF
+# adapter keeps the packages of the states it has run below its own.
 /environments/
 
 # Private start material (internal documents, not part of the open-source release)
