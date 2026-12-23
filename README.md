@@ -7,7 +7,7 @@ agent only reads: it selects from the diff hunks of a revision and never writes 
 analysis. The program decides whether an explanation is complete, never the agent.
 
 Status: the agent itself is not built yet. What the repository holds so far is the evidence the
-build rests on: an adapter that lets DeltaRecon run a core someone else wrote, the cut rule,
+build rests on: the adapters that let DeltaRecon run two cores other people wrote, the cut rule,
 which says which part of the history of each core serves development and which part is held
 back, and the scripts that derive the cases of a stretch from walks over it and make the clones
 to work on them.
@@ -51,11 +51,11 @@ made, see "The case lists"; no code gives them to an agent yet. The clipped clon
 cannot stand in for them. All of them end at the last state of the development stretch: a case
 that ends earlier would still show later revisions, and a held-back case is not in them.
 
-The model points of a GETTSIM state can be read today through DeltaRecon: `model-points` writes
-the tables of the state a run read, also with the rows of model points the run left out. Of these
-rows it leaves out those that break a rule of the table, such as a repeated id, and names them. It
-is decided that the agent's command will show only the rows of the model points of the run.
-OasisLMF and `delib-testbed` have no adapter yet, so their model points cannot be read.
+The model points of a state of GETTSIM or OasisLMF can be read today through DeltaRecon:
+`model-points` writes the tables of the state a run read, also with the rows of model points the run
+left out. Of these rows it leaves out those that break a rule of the table, such as a repeated id,
+and names them. It is decided that the agent's command will show only the rows of the model points
+of the run. `delib-testbed` has no adapter yet, so its model points cannot be read.
 
 Two risks remain:
 
@@ -81,11 +81,12 @@ measured on.
 
 | What | Where |
 |---|---|
-| The adapter of each core: two classes for DeltaRecon's protocol, a worker, the stage lists, a domain text, the lock of the pinned environment, a fetch script. Three cores are planned; GETTSIM is the first. | `cores/<core>/` |
+| The adapter of each core: two classes for DeltaRecon's protocol, a worker, the stage lists, a domain text, the lock of the pinned environment, the scripts that fetch the clone and build the environment. Three cores are planned; GETTSIM and OasisLMF have theirs. | `cores/<core>/` |
+| What every adapter does without knowing its core: reading the clone, the release identities and the history, fetching the clone, building the environment | `cores/shared/` |
 | The cut rule (the stretches of each core by commit hash), the script that checks it, the script that makes the clipped clones and the script that makes the clones of the cases | `cases/` |
 | The case list of the development stretch of a core. GETTSIM has the first. | `cases/<core>/development.json` |
 | The hash of each case list held back | `cases/`, not yet in the repository |
-| The tests of the adapters | `tests/cores/<core>/` |
+| The tests of the adapters and of the modules they share | `tests/cores/<core>/`, `tests/cores/shared/` |
 | The tests of the cut rule and of the scripts in `cases/` | `tests/cases/` |
 
 Four folders are never committed: `repositories/` holds the clipped clones of the cores,
@@ -137,6 +138,47 @@ over all files that share an identifier.
 `model-points` writes the model point tables of the state a recorded run read, and `breakdown`
 breaks a comparison down by the attributes of its model points; neither needs the pinned
 environment. [DOMAIN.md](cores/gettsim/DOMAIN.md) says what the tables hold.
+
+## The OasisLMF adapter
+
+`cores/oasislmf/` connects [OasisLMF](https://github.com/OasisLMF/OasisLMF), a framework that runs
+catastrophe models, to DeltaRecon. It declares nine stages over the test folders the core ships at
+the first state of the development stretch. A test folder is a small portfolio, for which the core
+computes what the policies pay after one event and what is left of that after reinsurance.
+[DOMAIN.md](cores/oasislmf/DOMAIN.md) says what the results mean and what a run cannot show; the
+module text of `oasislmf_adapter.py` says how a release is named and run, that of
+`oasislmf_worker.py` when a calculation counts as failed.
+
+Make the clipped clone and build the pinned environment once. Beside the libraries the environment
+holds the compiled programs of the core, which run on Linux on x86-64 only; some of the libraries
+are built from source and need a C compiler.
+
+```
+uv run python cores/oasislmf/fetch.py
+uv run python cores/oasislmf/build_environment.py
+```
+
+Then DeltaRecon runs a state as it does for GETTSIM, with the options of this adapter:
+
+```
+uv run deltarecon request --revision 75b1b6b --stage oasislmf_insurance_conditions --label first \
+    --run-id conditions-first --output runs/conditions/first/request.json \
+    --engine oasislmf_adapter:OasislmfAdapter --engine-path cores/oasislmf
+uv run deltarecon run runs/conditions/first/request.json \
+    --engine oasislmf_adapter:OasislmfAdapter --engine-path cores/oasislmf
+```
+
+`--workers` is the number of calculations at a time, each of one test folder at one loss factor; it
+changes no value. All nine stages of one state take three to five minutes on 24 threads. The first
+run of a state takes longer, because it compiles functions of the core. The adapter keeps them in
+`packages/` below the environment, about 10 MB for each state whose code differs. That folder may be
+deleted while no run is active.
+
+From state 41 of the stretch on, counted from 0, the core has moved or deleted many of these test
+folders. A later state therefore runs on the inputs of the first one: `regression`, `walk`, `search` and
+`isolate` hold them when they start from a run of the first state. `request` takes the inputs of the
+state it names and is rejected where folders are missing. "The inputs of later states" in
+[DOMAIN.md](cores/oasislmf/DOMAIN.md) names these states and what to do.
 
 ## The cut rule
 
@@ -208,7 +250,9 @@ uv run deltarecon walk $OUT/first/run-record.json $OUT/last/run/run-record.json 
 `regression` ends with exit status 1 when the two ends deviate. The run id and the labels are part
 of the walk result, and a case list names each walk result by hash, so a walk that is to be compared
 with a list keeps them as they are here. Repeat the commands with each stage as `STAGE` before
-making the list and the clones.
+making the list and the clones. For another core take its stages, the two ends of its stretch from
+the cut rule and the two options of its adapter. The stretch of OasisLMF has not been walked yet, so
+this core has no list.
 
 ```
 uv run python cases/case_list.py gettsim development \
@@ -253,10 +297,10 @@ stretch of GETTSIM. It holds one case: in the first of the two sections one quan
 
 The same walk results give the same bytes. The script writes a new list or accepts one that holds
 these bytes, and never replaces another. A list names the walk results and the cut rule by hash,
-DeltaRecon by commit, and the commit of this repository that last changed the script, the rule or
-the adapter; the script refuses to run while one of these three holds a change that is not
-committed. It cannot establish which commits of DeltaRecon and the adapter ran the walks. After a
-change of either that can move a result, walk again.
+DeltaRecon by commit, and the commit of this repository that last changed the script, the rule, the
+adapter or the modules in `cores/shared/`; the script refuses to run while one of these holds a
+change that is not committed. It cannot establish which commits of DeltaRecon and the adapter ran
+the walks. After a change of either that can move a result, walk again.
 
 `cases/case_clones.py` makes the clones of limit 9: one per state at which a case of the list ends,
 one over merged sections included, under its full hash in `case-clones/<core>/`. Such a clone holds
@@ -287,10 +331,12 @@ Any selection meeting both conditions is right, so the list holds no model answe
 later reversal can cancel across revisions. If leaving out both still explains the case, the answer
 with both fails even when leaving out either one alone would change the result.
 
-In DeltaRecon 3.5, `isolate` looks for a 1-minimal set within one revision. Testing single omissions or
-chosen groups can disprove an answer. To confirm it, the program must rule out every proper subset
-over the whole case. Use the same verifier for all methods. An incomplete proof leaves the
-answer unconfirmed and does not count as a success.
+In DeltaRecon 3.6, `isolate` looks within one revision for a set that no longer reproduces the change
+without any one of its elements or any one of its groups, the elements over all files that share an
+identifier. That is less than the rule asks for. Testing single omissions or chosen groups can
+disprove an answer. To confirm it, the program must rule out every proper subset over the whole
+case. Use the same verifier for all methods. An incomplete proof leaves the answer unconfirmed and
+does not count as a success.
 
 ## Tests
 
@@ -299,12 +345,13 @@ uv run pytest
 uv run pytest -m real_core
 ```
 
-The first command runs the default suite. It reads no file of a core and uses no network: the
-adapter and its fetch script run on a small history with a stand-in core that the tests write,
-and the scripts in `cases/` on small histories of their own, the case list on walks of a small core
-the tests bring along. The second command runs the tests on the real core, one walk over the
-development stretch included; it makes the clipped clone and builds the environment by script
-when they are missing.
+The first command runs the default suite. It reads no file of a core and uses no network: each
+adapter and its scripts run on a small history with a stand-in core that the tests write, and the
+scripts in `cases/` on small histories of their own, the case list on walks of a small core the tests
+bring along. The second command runs the tests on the real cores, one walk over the development
+stretch of GETTSIM included; it makes the clipped clones and builds the environments by script when
+they are missing. A folder behind it restricts it to one core, for example `tests/cores/gettsim`.
+The tests of OasisLMF compute all its stages four times and take about 25 minutes on 24 threads.
 
 ## Licence
 

@@ -452,10 +452,12 @@ def deltarecon_commit() -> str:
 
 def agent_commit(name: str) -> str:
     """The commit of this repository that last changed what a list follows from: this script, the cut rule and
-    its script, and the adapter, apart from its Markdown texts. A later commit that leaves these as they are
-    gives the same list, so the list can be made again and compared after it was committed itself."""
-    paths = ["cases/case_list.py", "cases/cut_rule.py", "cases/cut_rule.toml", f"cores/{name}",
-             f":(exclude,glob)cores/{name}/**/*.md"]
+    its script, and the adapter with the modules every adapter shares (``cores/shared/``), both apart from their
+    Markdown texts. A later commit that leaves these as they are gives the same list, so the list can be made
+    again and compared after it was committed itself."""
+    folders = [f"cores/{name}", "cores/shared"]
+    paths = ["cases/case_list.py", "cases/cut_rule.py", "cases/cut_rule.toml", *folders,
+             *(f":(exclude,glob){folder}/**/*.md" for folder in folders)]
 
     def git(*arguments: str) -> str:
         return cut_rule.git(cut_rule.WORKING_TREE, *arguments).stdout.decode("utf-8", "replace").strip()
@@ -463,7 +465,7 @@ def agent_commit(name: str) -> str:
     if git("rev-parse", "--is-shallow-repository") != "false":
         fail("the history of this repository is cut off (a shallow clone), so the commit a list names is unknown")
     if git("status", "--porcelain", "--untracked-files=all", "--", *paths):
-        fail(f"the scripts, the rule or the adapter of {name} hold changes that are not committed; "
+        fail(f"the scripts, the rule, the adapter of {name} or the shared modules hold changes that are not committed; "
              "a list names the commit it follows from, so commit them first")
     commit = git("rev-list", "-1", "HEAD", "--", *paths)
     if not commit:

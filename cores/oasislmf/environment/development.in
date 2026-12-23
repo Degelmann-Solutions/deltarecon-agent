@@ -1,0 +1,47 @@
+# The environment the worker of the OasisLMF adapter computes the development stretch in
+# (75b1b6b, 2021-02-26, to 1153de8, 2021-11-30).
+#
+# The names are the run requirements the core declares over the whole stretch; a single state
+# declares a part of them. The versions are those of the cut-off date 2021-02-27, the day after
+# the first state. They meet the bounds of every state.
+#
+# The core itself is not in the list: a state under test is imported from its commit, and the
+# compiled programs it starts come from the published wheel of release 1.15.0
+# (build_environment.py).
+#
+# development.lock is compiled from this file:
+#
+#     uv pip compile cores/oasislmf/environment/development.in --python-version 3.8.20 \
+#         --python-platform x86_64-manylinux2014 --exclude-newer 2021-02-28T00:00:00Z \
+#         --generate-hashes --no-annotate \
+#         --output-file cores/oasislmf/environment/development.lock
+#
+# The time is the end of the cut-off date in UTC. build_environment.py installs the lock with the
+# same time, so that a distribution that has to be built from source is built with the tools of
+# the cut-off date. Six are, some of them with parts in C, so the build needs a C compiler.
+anytree
+argparsetree
+backports.tempfile
+billiard
+certifi
+chainmap
+chardet
+cookiecutter
+fastparquet
+future
+jsonschema
+msgpack
+numba
+numexpr
+numpy
+pandas
+pathlib2
+pytz
+requests
+requests-toolbelt
+rtree
+shapely
+shutilwhich
+tabulate
+tblib
+tqdm

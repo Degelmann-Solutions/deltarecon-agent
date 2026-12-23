@@ -59,7 +59,8 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
 | What | Where | In Git |
 |---|---|---|
 | Adapter of a core: the classes for DeltaRecon's protocol, the worker, the stage lists, the domain text, the lock of each pinned environment, the scripts that fetch and build | `cores/<core>/` | yes |
-| Tests of an adapter | `tests/cores/<core>/` | yes |
+| What every adapter does without knowing its core, shared by all of them: reading the clone, the release identities and the history (`git_core.py`), fetching the clone (`clone_fetch.py`), building the environment (`environment_build.py`) | `cores/shared/` | yes |
+| Tests of an adapter, and of the shared modules | `tests/cores/<core>/`, `tests/cores/shared/` | yes |
 | Tests of the cut rule and of the scripts in `cases/` | `tests/cases/` | yes |
 | Clipped clone of a core, which ends at the last development state | `/repositories/` | no |
 | Full clone of a core, for the full check of the cut rule | `../deltarecon-cores-clones/`, outside the working tree | no |
@@ -72,6 +73,9 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
 | Output and transcripts of the held-back sets, and the clones for their cases | outside the working tree | no |
 
 - Package boundary: only the agent is installable. Nothing under `cores/` or `cases/` is part of the package or a dependency of it, the agent imports neither, and neither imports the agent. The measurement code is the one place that imports both sides.
+- What an adapter does without knowing its core goes into `cores/shared/`, never into a second copy. An adapter and its scripts add that folder at the end of `sys.path` themselves, never `cores/`, whose folders are named like the packages of the cores. A change there that can change a result raises `ADAPTER_VERSION` in every adapter.
+- OasisLMF has its adapter in `cores/oasislmf/`. `uv run python cores/oasislmf/fetch.py` makes its clipped clone and `uv run python cores/oasislmf/build_environment.py` its pinned environment, on Linux on x86-64 with a C compiler. Run it through DeltaRecon with `--engine oasislmf_adapter:OasislmfAdapter --engine-path cores/oasislmf` on the commands named for GETTSIM. `uv run pytest -m real_core` runs the tests of both cores and makes what they need; a folder behind it, `tests/cores/<core>`, restricts it to one core.
+- OasisLMF is the exception to the rule that whatever an insurer sets is a parameter: the terms of the policies and the reinsurance programme stand in the input files of its test folders and count as `data`, its rule tables in `oasislmf/_data/` count as `code`, and nothing counts as `parameter`. The maintainer decided this, and the domain text says so.
 - DeltaRecon stays as it is. If its protocol or one of its commands does not fit a core, write that down as a finding for the DeltaRecon repository instead of bending the adapter around it.
 - The default tests of an adapter run on a small history written for the tests. A test that needs the real clone carries the marker `real_core` and gets the clone through the fetch script.
 - Work on adapters, walks and case lists belongs to step 2. Put `Step: 2` in the final paragraph
@@ -89,6 +93,8 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
   model answer. Check inclusion-minimality across the whole case. A change and its later reversal
   can cancel across revisions. Single omissions and group tests can disprove an answer, but
   confirmation requires ruling out every proper subset. An incomplete check leaves the answer
-  unconfirmed. In DeltaRecon 3.5, `isolate` seeks a 1-minimal set within one revision. The rule for a
-  whole case is decided and the check is still to be built.
+  unconfirmed. In DeltaRecon 3.6, `isolate` seeks within one revision a set that fails without any one
+  of its elements and without any one of its groups, the elements over all files that share an
+  identifier; it does not rule out every proper subset. The rule for a whole case is decided and the
+  check is still to be built.
 - The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it. The held-back history is closed to it too: it reads no message and no diff of a revision in a measurement or acceptance stretch, neither in a clone nor on GitHub. So is the folder of the full clones, `../deltarecon-cores-clones`, apart from the full check of the cut rule. The clipped clones hold no held-back history and so guard against reading it by accident; the repositories of the cores are public, so this rule stays.

@@ -226,7 +226,7 @@ def committed_tree(tmp_path_factory) -> Path:
     """A repository that holds the files a list follows from, in one commit."""
     tree = tmp_path_factory.mktemp("tree") / "deltarecon-agent"
     for name in ("cases/case_list.py", "cases/cut_rule.py", "cases/cut_rule.toml", "cores/small/adapter.py",
-                 "cores/small/DOMAIN.md", "README.md"):
+                 "cores/small/DOMAIN.md", "cores/shared/part.py", "README.md"):
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(f"{name}\n", "utf-8")
     git(tree, "init", "--quiet", "--initial-branch=main")
@@ -536,18 +536,19 @@ def commit_file(tree: Path, name: str) -> str:
 
 
 def test_the_commit_a_list_names_is_the_last_one_that_changed_what_it_follows_from(tree):
-    for name in ("cases/case_list.py", "cases/cut_rule.py", "cases/cut_rule.toml", "cores/small/adapter.py"):
+    for name in ("cases/case_list.py", "cases/cut_rule.py", "cases/cut_rule.toml", "cores/small/adapter.py",
+                 "cores/shared/part.py"):
         changed = commit_file(tree, name)
         assert case_list.agent_commit("small") == changed, name
     # The list itself, a text, another core and the texts of the adapter change nothing the list follows from.
     for name in ("cases/small/development.json", "README.md", "cores/other/adapter.py", "cores/small/DOMAIN.md",
-                 "cores/small/notes/more.md"):
+                 "cores/small/notes/more.md", "cores/shared/NOTES.md"):
         commit_file(tree, name)
         assert case_list.agent_commit("small") == changed, name
 
 
 @pytest.mark.parametrize("name", ["cases/case_list.py", "cases/cut_rule.toml", "cores/small/adapter.py",
-                                  "cores/small/new.py"])
+                                  "cores/small/new.py", "cores/shared/part.py", "cores/shared/new.py"])
 def test_a_list_is_not_made_with_a_change_that_is_not_committed(small, rule, tmp_path, tree, name):
     with (tree / name).open("a", encoding="utf-8") as stream:
         stream.write("one more line\n")

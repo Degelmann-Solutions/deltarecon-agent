@@ -9,8 +9,8 @@ dependencies = []
 
 # DeltaRecon is public and not on PyPI: it is taken from its repository at one revision. The
 # adapters under cores/ are built against the protocol and the elements module of that revision.
-# pandas and PyYAML come with DeltaRecon; they are named because the tests run the worker of an
-# adapter with them.
+# pandas and PyYAML come with DeltaRecon; they are named because the default tests run the workers
+# of the adapters with this environment, and these import them.
 [dependency-groups]
 dev = [
     "degelmann-deltarecon",

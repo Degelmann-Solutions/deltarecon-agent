@@ -16,10 +16,10 @@ A clipped clone is right when every commit in its object store, reachable or not
 its alternates included, is the last development state or one of its ancestors, and when it
 has exactly one ref, ``refs/heads/development`` at that state, with ``HEAD`` on it, has no
 remote and no alternates, is not shallow, and holds every object of its history without lazy
-fetching. A right clone that exists is accepted without network. ``cores/gettsim/fetch.py``
-makes the same clone for GETTSIM, and each script accepts the result of the other. Any other
-folder under the name of a core is never deleted, replaced or fetched into: the script names
-what is wrong with it and stops.
+fetching. A right clone that exists is accepted without network. The fetch script of an adapter,
+``cores/<core>/fetch.py``, makes the same clone for its core, and each script accepts the result
+of the other. Any other folder under the name of a core is never deleted, replaced or fetched
+into: the script names what is wrong with it and stops.
 
 ``case_clones.py`` beside this script makes its clones, which end at the last state of a case,
 with the functions of this one: a ``Kind`` names what differs. The full clones, which the full
