@@ -23,7 +23,7 @@
     ]
   ],
   "cut_rule_sha256": "7c2ff803157549c409c8e24715bab0d9d37e2a602cefb27d94153070c89e5138",
-  "deltarecon_agent_commit": "06399177299e08139a7e90b6121facea6b106dc8",
+  "deltarecon_agent_commit": "0467cb6ca515cc93c6bbacf4c0bd70b7e5e7f31c",
   "deltarecon_commit": "99612fd4ee39904b2178f220037fb7b4a1192018",
   "counts": {
     "cases": 1,
