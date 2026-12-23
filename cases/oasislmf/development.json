@@ -1,0 +1,870 @@
+{
+  "document": "case_list",
+  "core": "oasislmf",
+  "repository": "https://github.com/OasisLMF/OasisLMF",
+  "stretch": "development",
+  "first": {
+    "state": 0,
+    "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+  },
+  "last": {
+    "state": 100,
+    "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+  },
+  "target_length": 20,
+  "sections": [
+    [
+      1,
+      20
+    ],
+    [
+      21,
+      40
+    ],
+    [
+      41,
+      60
+    ],
+    [
+      61,
+      80
+    ],
+    [
+      81,
+      100
+    ]
+  ],
+  "cut_rule_sha256": "7c2ff803157549c409c8e24715bab0d9d37e2a602cefb27d94153070c89e5138",
+  "deltarecon_agent_commit": "8716d32427ba5e2db989fe93576bd70247905e9a",
+  "deltarecon_commit": "e452e94a11ef1fe9212947f69790ed3abb0e6fee",
+  "counts": {
+    "cases": 3,
+    "groups": 3,
+    "merged_cases": 7,
+    "merged_groups": 7
+  },
+  "stages": [
+    {
+      "stage": "oasislmf_insurance",
+      "walk_result_sha256": "628cdc4d6d991450d9b76effeec1b23d817f89eb301540f00155f72c3e16ab1a",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+        },
+        "last": {
+          "state": 100,
+          "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 2,
+        "groups": 2,
+        "merged_cases": 4,
+        "merged_groups": 4
+      }
+    },
+    {
+      "stage": "oasislmf_insurance_conditions",
+      "walk_result_sha256": "d1b55e364ceaa6dd50b957852062c51aef52e5d936875662e34ad36e0e8ffae5",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+        },
+        "last": {
+          "state": 100,
+          "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 1,
+        "groups": 1,
+        "merged_cases": 3,
+        "merged_groups": 3
+      }
+    },
+    {
+      "stage": "oasislmf_insurance_step",
+      "walk_result_sha256": "5cac55770c1c66119d0fde31f46c936d761221e1ac86924c29232feab356abc6",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+        },
+        "last": {
+          "state": 100,
+          "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "oasislmf_issues",
+      "walk_result_sha256": "22cd74875547932885aa89130201efb57ff90e0de154ab929043d5b37a04e223",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+        },
+        "last": {
+          "state": 100,
+          "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "oasislmf_issues_direct",
+      "walk_result_sha256": "4b39bdf95c2ec886de6598970950a0f34a6385f8a85f140106286fb59cb587dd",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+        },
+        "last": {
+          "state": 100,
+          "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "oasislmf_reinsurance1",
+      "walk_result_sha256": "6034066fb302f5c7b7afb435c815121b92e181d61dcedaf3e6b0a957cdd3153b",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+        },
+        "last": {
+          "state": 100,
+          "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "oasislmf_reinsurance1_direct",
+      "walk_result_sha256": "a5975e8ee519674b2f365c5b56d9dad411dca59e4671f9fbedb6f6a2486db093",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+        },
+        "last": {
+          "state": 100,
+          "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "oasislmf_reinsurance2",
+      "walk_result_sha256": "b0dd830f33e4049ba2c24a26e4589a0dfc8a6ba77fcb984d77446160ae7c2719",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+        },
+        "last": {
+          "state": 100,
+          "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    },
+    {
+      "stage": "oasislmf_todo",
+      "walk_result_sha256": "ee1d6a0e3f104add81dfe41653495b810af6c1a7aecdad5a8e5bfc97e43146e6",
+      "tolerance": {
+        "per_quantity": {}
+      },
+      "walked": {
+        "first": {
+          "state": 0,
+          "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+        },
+        "last": {
+          "state": 100,
+          "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+        }
+      },
+      "did_not_run": [],
+      "moves": [],
+      "dropped": [],
+      "counts": {
+        "cases": 0,
+        "groups": 0,
+        "merged_cases": 0,
+        "merged_groups": 0
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "oasislmf/development/oasislmf_insurance/section-2/loss_il",
+      "group": "oasislmf/development/oasislmf_insurance/section-2",
+      "stage": "oasislmf_insurance",
+      "sections": [
+        2,
+        2
+      ],
+      "quantity": "loss_il",
+      "older": {
+        "state": 20,
+        "commit": "f2f21be16047e27960dc1c3e0d0884a300bd80f9"
+      },
+      "newer": {
+        "state": 40,
+        "commit": "e075eafcc04691c937ee05ee8688d45f76a186c4"
+      },
+      "sum": 24780001.06,
+      "absolute_sum": 24780001.06,
+      "deviating_model_points": 2,
+      "deviating_coordinates": 2,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "ea63c2a81bc8e43764670c6c1c9cc8b5a9bf56b9"
+          ],
+          "sum": 24780001.06,
+          "absolute_sum": 24780001.06
+        }
+      ],
+      "not_shown": [],
+      "features": {
+        "revisions": 20,
+        "authors": 9,
+        "contributing_steps": 1,
+        "steps_absolute_sum": 24780001.06,
+        "contributing_revisions": [
+          {
+            "revision": "ea63c2a81bc8e43764670c6c1c9cc8b5a9bf56b9",
+            "class": [
+              "code"
+            ],
+            "elements": 1,
+            "files": 1,
+            "lines_added": 5,
+            "lines_removed": 2,
+            "commits": 1,
+            "message_length": 42
+          }
+        ]
+      }
+    },
+    {
+      "id": "oasislmf/development/oasislmf_insurance/section-4/loss_il",
+      "group": "oasislmf/development/oasislmf_insurance/section-4",
+      "stage": "oasislmf_insurance",
+      "sections": [
+        4,
+        4
+      ],
+      "quantity": "loss_il",
+      "older": {
+        "state": 60,
+        "commit": "17a96690bd5567fa5133147b560e238ded67b792"
+      },
+      "newer": {
+        "state": 80,
+        "commit": "9219d9770ea48b0dc7e0892e850c75f5092864c9"
+      },
+      "sum": -12390004.239999995,
+      "absolute_sum": 45064031.00000001,
+      "deviating_model_points": 21,
+      "deviating_coordinates": 21,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "41bbe4a422abaa1b0d4e6a981199d1d24e150632"
+          ],
+          "sum": -12390004.239999995,
+          "absolute_sum": 45064031.00000001
+        }
+      ],
+      "not_shown": [],
+      "features": {
+        "revisions": 20,
+        "authors": 6,
+        "contributing_steps": 1,
+        "steps_absolute_sum": 45064031.00000001,
+        "contributing_revisions": [
+          {
+            "revision": "41bbe4a422abaa1b0d4e6a981199d1d24e150632",
+            "class": [
+              "code"
+            ],
+            "elements": 42,
+            "files": 11,
+            "lines_added": 1675,
+            "lines_removed": 990,
+            "commits": 1,
+            "message_length": 121
+          }
+        ]
+      }
+    },
+    {
+      "id": "oasislmf/development/oasislmf_insurance_conditions/section-1/loss_il",
+      "group": "oasislmf/development/oasislmf_insurance_conditions/section-1",
+      "stage": "oasislmf_insurance_conditions",
+      "sections": [
+        1,
+        1
+      ],
+      "quantity": "loss_il",
+      "older": {
+        "state": 0,
+        "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+      },
+      "newer": {
+        "state": 20,
+        "commit": "f2f21be16047e27960dc1c3e0d0884a300bd80f9"
+      },
+      "sum": -157605.96,
+      "absolute_sum": 157605.96,
+      "deviating_model_points": 9,
+      "deviating_coordinates": 9,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "49fddab92f483f679891cb3c80b753b62ddada24"
+          ],
+          "sum": -157605.96,
+          "absolute_sum": 157605.96
+        }
+      ],
+      "not_shown": [],
+      "features": {
+        "revisions": 20,
+        "authors": 5,
+        "contributing_steps": 1,
+        "steps_absolute_sum": 157605.96,
+        "contributing_revisions": [
+          {
+            "revision": "49fddab92f483f679891cb3c80b753b62ddada24",
+            "class": [
+              "code"
+            ],
+            "elements": 2,
+            "files": 1,
+            "lines_added": 3,
+            "lines_removed": 2,
+            "commits": 1,
+            "message_length": 95
+          }
+        ]
+      }
+    }
+  ],
+  "merged": [
+    {
+      "id": "oasislmf/development/oasislmf_insurance/sections-1-2/loss_il",
+      "group": "oasislmf/development/oasislmf_insurance/sections-1-2",
+      "stage": "oasislmf_insurance",
+      "sections": [
+        1,
+        2
+      ],
+      "quantity": "loss_il",
+      "older": {
+        "state": 0,
+        "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+      },
+      "newer": {
+        "state": 40,
+        "commit": "e075eafcc04691c937ee05ee8688d45f76a186c4"
+      },
+      "sum": 24780001.06,
+      "absolute_sum": 24780001.06,
+      "deviating_model_points": 2,
+      "deviating_coordinates": 2,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "ea63c2a81bc8e43764670c6c1c9cc8b5a9bf56b9"
+          ],
+          "sum": 24780001.06,
+          "absolute_sum": 24780001.06
+        }
+      ],
+      "not_shown": [],
+      "features": {
+        "revisions": 40,
+        "authors": 10,
+        "contributing_steps": 1,
+        "steps_absolute_sum": 24780001.06,
+        "contributing_revisions": [
+          {
+            "revision": "ea63c2a81bc8e43764670c6c1c9cc8b5a9bf56b9",
+            "class": [
+              "code"
+            ],
+            "elements": 1,
+            "files": 1,
+            "lines_added": 5,
+            "lines_removed": 2,
+            "commits": 1,
+            "message_length": 42
+          }
+        ]
+      }
+    },
+    {
+      "id": "oasislmf/development/oasislmf_insurance/sections-3-4/loss_il",
+      "group": "oasislmf/development/oasislmf_insurance/sections-3-4",
+      "stage": "oasislmf_insurance",
+      "sections": [
+        3,
+        4
+      ],
+      "quantity": "loss_il",
+      "older": {
+        "state": 40,
+        "commit": "e075eafcc04691c937ee05ee8688d45f76a186c4"
+      },
+      "newer": {
+        "state": 80,
+        "commit": "9219d9770ea48b0dc7e0892e850c75f5092864c9"
+      },
+      "sum": -12390004.239999995,
+      "absolute_sum": 45064031.00000001,
+      "deviating_model_points": 21,
+      "deviating_coordinates": 21,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "41bbe4a422abaa1b0d4e6a981199d1d24e150632"
+          ],
+          "sum": -12390004.239999995,
+          "absolute_sum": 45064031.00000001
+        }
+      ],
+      "not_shown": [
+        "c8816f18e017b5377f26937909a5ae46ce521da3"
+      ],
+      "features": {
+        "revisions": 40,
+        "authors": 7,
+        "contributing_steps": 1,
+        "steps_absolute_sum": 45064031.00000001,
+        "contributing_revisions": [
+          {
+            "revision": "41bbe4a422abaa1b0d4e6a981199d1d24e150632",
+            "class": [
+              "code"
+            ],
+            "elements": 42,
+            "files": 11,
+            "lines_added": 1675,
+            "lines_removed": 990,
+            "commits": 1,
+            "message_length": 121
+          }
+        ]
+      }
+    },
+    {
+      "id": "oasislmf/development/oasislmf_insurance/sections-1-4/loss_il",
+      "group": "oasislmf/development/oasislmf_insurance/sections-1-4",
+      "stage": "oasislmf_insurance",
+      "sections": [
+        1,
+        4
+      ],
+      "quantity": "loss_il",
+      "older": {
+        "state": 0,
+        "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+      },
+      "newer": {
+        "state": 80,
+        "commit": "9219d9770ea48b0dc7e0892e850c75f5092864c9"
+      },
+      "sum": 12389996.820000004,
+      "absolute_sum": 32646918.200000007,
+      "deviating_model_points": 20,
+      "deviating_coordinates": 20,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "ea63c2a81bc8e43764670c6c1c9cc8b5a9bf56b9"
+          ],
+          "sum": 24780001.06,
+          "absolute_sum": 24780001.06
+        },
+        {
+          "revisions": [
+            "41bbe4a422abaa1b0d4e6a981199d1d24e150632"
+          ],
+          "sum": -12390004.239999995,
+          "absolute_sum": 45064031.00000001
+        }
+      ],
+      "not_shown": [
+        "c8816f18e017b5377f26937909a5ae46ce521da3"
+      ],
+      "features": {
+        "revisions": 80,
+        "authors": 10,
+        "contributing_steps": 2,
+        "steps_absolute_sum": 69844032.06,
+        "contributing_revisions": [
+          {
+            "revision": "ea63c2a81bc8e43764670c6c1c9cc8b5a9bf56b9",
+            "class": [
+              "code"
+            ],
+            "elements": 1,
+            "files": 1,
+            "lines_added": 5,
+            "lines_removed": 2,
+            "commits": 1,
+            "message_length": 42
+          },
+          {
+            "revision": "41bbe4a422abaa1b0d4e6a981199d1d24e150632",
+            "class": [
+              "code"
+            ],
+            "elements": 42,
+            "files": 11,
+            "lines_added": 1675,
+            "lines_removed": 990,
+            "commits": 1,
+            "message_length": 121
+          }
+        ]
+      }
+    },
+    {
+      "id": "oasislmf/development/oasislmf_insurance/sections-1-5/loss_il",
+      "group": "oasislmf/development/oasislmf_insurance/sections-1-5",
+      "stage": "oasislmf_insurance",
+      "sections": [
+        1,
+        5
+      ],
+      "quantity": "loss_il",
+      "older": {
+        "state": 0,
+        "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+      },
+      "newer": {
+        "state": 100,
+        "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+      },
+      "sum": 12389996.820000004,
+      "absolute_sum": 32646918.200000007,
+      "deviating_model_points": 20,
+      "deviating_coordinates": 20,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "ea63c2a81bc8e43764670c6c1c9cc8b5a9bf56b9"
+          ],
+          "sum": 24780001.06,
+          "absolute_sum": 24780001.06
+        },
+        {
+          "revisions": [
+            "41bbe4a422abaa1b0d4e6a981199d1d24e150632"
+          ],
+          "sum": -12390004.239999995,
+          "absolute_sum": 45064031.00000001
+        }
+      ],
+      "not_shown": [
+        "c8816f18e017b5377f26937909a5ae46ce521da3"
+      ],
+      "features": {
+        "revisions": 100,
+        "authors": 10,
+        "contributing_steps": 2,
+        "steps_absolute_sum": 69844032.06,
+        "contributing_revisions": [
+          {
+            "revision": "ea63c2a81bc8e43764670c6c1c9cc8b5a9bf56b9",
+            "class": [
+              "code"
+            ],
+            "elements": 1,
+            "files": 1,
+            "lines_added": 5,
+            "lines_removed": 2,
+            "commits": 1,
+            "message_length": 42
+          },
+          {
+            "revision": "41bbe4a422abaa1b0d4e6a981199d1d24e150632",
+            "class": [
+              "code"
+            ],
+            "elements": 42,
+            "files": 11,
+            "lines_added": 1675,
+            "lines_removed": 990,
+            "commits": 1,
+            "message_length": 121
+          }
+        ]
+      }
+    },
+    {
+      "id": "oasislmf/development/oasislmf_insurance_conditions/sections-1-2/loss_il",
+      "group": "oasislmf/development/oasislmf_insurance_conditions/sections-1-2",
+      "stage": "oasislmf_insurance_conditions",
+      "sections": [
+        1,
+        2
+      ],
+      "quantity": "loss_il",
+      "older": {
+        "state": 0,
+        "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+      },
+      "newer": {
+        "state": 40,
+        "commit": "e075eafcc04691c937ee05ee8688d45f76a186c4"
+      },
+      "sum": -157605.96,
+      "absolute_sum": 157605.96,
+      "deviating_model_points": 9,
+      "deviating_coordinates": 9,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "49fddab92f483f679891cb3c80b753b62ddada24"
+          ],
+          "sum": -157605.96,
+          "absolute_sum": 157605.96
+        }
+      ],
+      "not_shown": [],
+      "features": {
+        "revisions": 40,
+        "authors": 10,
+        "contributing_steps": 1,
+        "steps_absolute_sum": 157605.96,
+        "contributing_revisions": [
+          {
+            "revision": "49fddab92f483f679891cb3c80b753b62ddada24",
+            "class": [
+              "code"
+            ],
+            "elements": 2,
+            "files": 1,
+            "lines_added": 3,
+            "lines_removed": 2,
+            "commits": 1,
+            "message_length": 95
+          }
+        ]
+      }
+    },
+    {
+      "id": "oasislmf/development/oasislmf_insurance_conditions/sections-1-4/loss_il",
+      "group": "oasislmf/development/oasislmf_insurance_conditions/sections-1-4",
+      "stage": "oasislmf_insurance_conditions",
+      "sections": [
+        1,
+        4
+      ],
+      "quantity": "loss_il",
+      "older": {
+        "state": 0,
+        "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+      },
+      "newer": {
+        "state": 80,
+        "commit": "9219d9770ea48b0dc7e0892e850c75f5092864c9"
+      },
+      "sum": -157605.96,
+      "absolute_sum": 157605.96,
+      "deviating_model_points": 9,
+      "deviating_coordinates": 9,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "49fddab92f483f679891cb3c80b753b62ddada24"
+          ],
+          "sum": -157605.96,
+          "absolute_sum": 157605.96
+        }
+      ],
+      "not_shown": [],
+      "features": {
+        "revisions": 80,
+        "authors": 10,
+        "contributing_steps": 1,
+        "steps_absolute_sum": 157605.96,
+        "contributing_revisions": [
+          {
+            "revision": "49fddab92f483f679891cb3c80b753b62ddada24",
+            "class": [
+              "code"
+            ],
+            "elements": 2,
+            "files": 1,
+            "lines_added": 3,
+            "lines_removed": 2,
+            "commits": 1,
+            "message_length": 95
+          }
+        ]
+      }
+    },
+    {
+      "id": "oasislmf/development/oasislmf_insurance_conditions/sections-1-5/loss_il",
+      "group": "oasislmf/development/oasislmf_insurance_conditions/sections-1-5",
+      "stage": "oasislmf_insurance_conditions",
+      "sections": [
+        1,
+        5
+      ],
+      "quantity": "loss_il",
+      "older": {
+        "state": 0,
+        "commit": "75b1b6bc260c21056d6d03cd0f0b5a0bd34b711b"
+      },
+      "newer": {
+        "state": 100,
+        "commit": "1153de88863b2356a900e1249681a5feb086fc61"
+      },
+      "sum": -157605.96,
+      "absolute_sum": 157605.96,
+      "deviating_model_points": 9,
+      "deviating_coordinates": 9,
+      "added_coordinates": 0,
+      "removed_coordinates": 0,
+      "contributing_steps": [
+        {
+          "revisions": [
+            "49fddab92f483f679891cb3c80b753b62ddada24"
+          ],
+          "sum": -157605.96,
+          "absolute_sum": 157605.96
+        }
+      ],
+      "not_shown": [],
+      "features": {
+        "revisions": 100,
+        "authors": 10,
+        "contributing_steps": 1,
+        "steps_absolute_sum": 157605.96,
+        "contributing_revisions": [
+          {
+            "revision": "49fddab92f483f679891cb3c80b753b62ddada24",
+            "class": [
+              "code"
+            ],
+            "elements": 2,
+            "files": 1,
+            "lines_added": 3,
+            "lines_removed": 2,
+            "commits": 1,
+            "message_length": 95
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -133,3 +133,33 @@ def test_gettsim_has_one_case_and_the_same_deviation_over_the_merged_sections():
         assert entry["deviating_model_points"] == entry["deviating_coordinates"] == 5
         assert entry["added_coordinates"] == entry["removed_coordinates"] == 0
     assert case["contributing_steps"] == merged["contributing_steps"]
+
+
+def test_the_list_of_oasislmf_holds_every_stage_of_its_adapter():
+    """All nine stages ran from the first state to the last without a move or a dropped section."""
+    stages = load("oasislmf_stages_of_the_list", ROOT / "cores" / "oasislmf" / "oasislmf_stages.py").STAGES
+    document = json.loads((CASES / "oasislmf" / "development.json").read_bytes())
+    assert len(stages) == 9
+    assert [entry["stage"] for entry in document["stages"]] == sorted(stages)
+    for entry in document["stages"]:
+        assert entry["walked"] == {"first": document["first"], "last": document["last"]}
+        assert entry["did_not_run"] == entry["moves"] == entry["dropped"] == []
+
+
+def test_oasislmf_has_three_cases_with_one_contributing_revision_each():
+    document = json.loads((CASES / "oasislmf" / "development.json").read_bytes())
+    assert [(case["stage"], case["sections"], case["quantity"], case["deviating_model_points"],
+             [step["revisions"] for step in case["contributing_steps"]]) for case in document["cases"]] == [
+        ("oasislmf_insurance", [2, 2], "loss_il", 2, [["ea63c2a81bc8e43764670c6c1c9cc8b5a9bf56b9"]]),
+        ("oasislmf_insurance", [4, 4], "loss_il", 21, [["41bbe4a422abaa1b0d4e6a981199d1d24e150632"]]),
+        ("oasislmf_insurance_conditions", [1, 1], "loss_il", 9, [["49fddab92f483f679891cb3c80b753b62ddada24"]])]
+
+
+def test_the_two_revisions_of_oasislmf_insurance_partly_cancel_over_the_whole_stretch():
+    """The later revision takes back at one model point what the earlier one changed, so over all sections
+    fewer model points deviate than in the fourth section alone."""
+    document = json.loads((CASES / "oasislmf" / "development.json").read_bytes())
+    (whole,) = [case for case in document["merged"]
+                if case["stage"] == "oasislmf_insurance" and case["sections"] == [1, 5]]
+    assert whole["deviating_model_points"] == 20 and len(whole["contributing_steps"]) == 2
+    assert whole["absolute_sum"] < whole["features"]["steps_absolute_sum"]
