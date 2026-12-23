@@ -1,5 +1,4 @@
-<!-- bmad:context -->
-<!-- Verified 2026-12-18 against 5c3d5a2. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
+<!-- Verified 2026-12-23 against c0b83df. -->
 
 ## deltarecon-agent
 
@@ -19,8 +18,8 @@ An agent that explains release deviations: given two results of a Life valuation
 
 - Python `==3.14.9` with uv, as in DeltaRecon. `uv sync` installs pytest and DeltaRecon at a pinned revision. Run tools through `uv run`, never a bare `python` or `pytest`.
 - `uv run pytest` runs the default suite. It reads no file of a core and uses no network.
-- `uv run pytest -m real_core` runs the tests on the real cores. They need the clipped clone and the pinned environment of a core; the test session creates both with `uv run python cores/gettsim/fetch.py` and `uv run python cores/gettsim/build_environment.py`.
-- Run a core through DeltaRecon with `--engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim` on `uv run deltarecon request`, `run`, `replay`, `regression`, `derive`, `walk`, `search`, `isolate`, `elements`, `model-points` or `breakdown`.
+- `uv run pytest -m real_core` runs the tests on the real cores; a folder behind it, `tests/cores/<core>`, restricts it to one core. They need the clipped clone and the pinned environment of the core; the test session creates both with `uv run python cores/<core>/fetch.py` and `uv run python cores/<core>/build_environment.py`. The environment of OasisLMF needs Linux on x86-64 and a C compiler. On 24 threads the tests of OasisLMF take about half an hour: start them in the background.
+- Run a core through DeltaRecon with the options of its adapter on `uv run deltarecon request`, `run`, `replay`, `regression`, `derive`, `walk`, `search`, `isolate`, `elements`, `model-points` or `breakdown`: `--engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim` for GETTSIM, `--engine oasislmf_adapter:OasislmfAdapter --engine-path cores/oasislmf` for OasisLMF.
 - Run the full test suite for code changes. A commit that only touches docs or data does not need it. The exception is `cases/cut_rule.toml`: the suite pins its stretches. After a change there, also run the full check `uv run python cases/cut_rule.py --repositories ../deltarecon-cores-clones`, which checks the rule against the full clones; the suite does not. On the clipped clones under `repositories/` only `uv run python cases/cut_rule.py --development` runs.
 - After any amend, rebase, or squash of a commit that will be pushed, run the full test suite again on the result before the push.
 - Change the text of a pull request with `gh api -X PATCH "repos/{owner}/{repo}/pulls/<number>" -F body=@<file>`, never with `gh pr edit`: here that command fails on a GraphQL error about Projects (classic) and changes nothing.
@@ -45,12 +44,10 @@ An agent that explains release deviations: given two results of a Life valuation
 
 - Never overwrite a pinned expected value to make a test pass.
 - Use actuarial terms only for actuarial objects. Never call a result change a premium contribution ("Beitrag"). Say "change analysis" ("Veränderungsanalyse"), never "movement analysis". Say "core" for the code that computes and "adapter" for the class that connects a core to DeltaRecon. Write "engine" only where an identifier of DeltaRecon says it: `--engine`, `--engine-option`, `engine_version`, the protocol class `Engine`.
-- Actuarial semantics are confirmed with the maintainer before the build, never inferred. This covers the time basis, quantity names, and what counts as a parameter. For a Life valuation chain the time basis is one projection time for all model points, starting at the valuation date. A core of another kind declares its own in its domain text: for GETTSIM a model point has one period, the calendar year of its row, and the year is part of its id. Whatever an insurer sets is a parameter, even when it sits in code. For the adapter of a core the class of a change follows the path it touches, and the domain text says so: a value set by law that stands in a module of the GETTSIM core counts as code.
+- Actuarial semantics are confirmed with the maintainer before the build, never inferred. This covers the time basis, quantity names, and what counts as a parameter. For a Life valuation chain the time basis is one projection time for all model points, starting at the valuation date. A core of another kind declares its own in its domain text, `cores/<core>/DOMAIN.md`: for GETTSIM a model point has one period, the calendar year of its row, and the year is part of its id; for OasisLMF it has one period, the event, and the loss factor is part of its id. Whatever an insurer sets is a parameter, even when it sits in code; OasisLMF is the one exception, see "Cores and cases". For the adapter of a core the class of a change follows the path it touches, and the domain text says so: a value set by law that stands in a module of the GETTSIM core counts as code.
 - Never assume a lab setting. In practice, two results come first, often only aggregated. Many changes are intended, there is no reference, and every input may change between runs.
 - Make the test bed harder only by making it more realistic, never by withholding what the agent would have in a real development environment (file names, line counts, commit messages).
-- Before stating what DeltaRecon or a model does, read the code. A claim without that check has been wrong before.
-
-<!-- /bmad:context -->
+- Before stating what DeltaRecon, a core or a model does, read the code. A claim without that check has been wrong before.
 
 ## Cores and cases
 
@@ -74,7 +71,6 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
 
 - Package boundary: only the agent is installable. Nothing under `cores/` or `cases/` is part of the package or a dependency of it, the agent imports neither, and neither imports the agent. The measurement code is the one place that imports both sides.
 - What an adapter does without knowing its core goes into `cores/shared/`, never into a second copy. An adapter and its scripts add that folder at the end of `sys.path` themselves, never `cores/`, whose folders are named like the packages of the cores. A change there that can change a result raises `ADAPTER_VERSION` in every adapter.
-- OasisLMF has its adapter in `cores/oasislmf/`. `uv run python cores/oasislmf/fetch.py` makes its clipped clone and `uv run python cores/oasislmf/build_environment.py` its pinned environment, on Linux on x86-64 with a C compiler. Run it through DeltaRecon with `--engine oasislmf_adapter:OasislmfAdapter --engine-path cores/oasislmf` on the commands named for GETTSIM. `uv run pytest -m real_core` runs the tests of both cores and makes what they need; a folder behind it, `tests/cores/<core>`, restricts it to one core.
 - OasisLMF is the exception to the rule that whatever an insurer sets is a parameter: the terms of the policies and the reinsurance programme stand in the input files of its test folders and count as `data`, its rule tables in `oasislmf/_data/` count as `code`, and nothing counts as `parameter`. The maintainer decided this, and the domain text says so.
 - DeltaRecon stays as it is. If its protocol or one of its commands does not fit a core, write that down as a finding for the DeltaRecon repository instead of bending the adapter around it.
 - The default tests of an adapter run on a small history written for the tests. A test that needs the real clone carries the marker `real_core` and gets the clone through the fetch script.
