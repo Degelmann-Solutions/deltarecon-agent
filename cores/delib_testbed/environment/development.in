@@ -1,0 +1,29 @@
+# The environment the worker of the delib-testbed adapter computes the development stretch in
+# (3efd34e, 2026-11-25, to 6c6596c, 2026-11-27).
+#
+# The names are the run requirements the core declares; they and its own lock do not change in the
+# stretch. The versions are those its lock names, so a state computes here with the libraries it
+# was written with. pytest, which the core names for its tests, is not in the list.
+#
+# The core itself is not in the list either: it is no package, and a state under test is read from
+# its commit.
+#
+# development.lock is compiled from this file:
+#
+#     uv pip compile cores/delib_testbed/environment/development.in --python-version 3.12.13 \
+#         --python-platform x86_64-manylinux_2_28 --exclude-newer 2026-11-28T00:00:00Z \
+#         --generate-hashes --no-annotate \
+#         --output-file cores/delib_testbed/environment/development.lock
+#
+# The time is the end of the day of the last state in UTC. build_environment.py installs the lock
+# with the same time.
+asttokens==3.0.2
+libcst==1.9.0
+modelx==0.33.0
+networkx==3.7
+numpy==2.5.4
+pandas==3.1.0
+python-dateutil==3.0.0
+pyyaml==6.0.3
+six==1.17.0
+tzdata==2026.5

@@ -7,10 +7,10 @@ agent only reads: it selects from the diff hunks of a revision and never writes 
 analysis. The program decides whether an explanation is complete, never the agent.
 
 Status: the agent itself is not built yet. What the repository holds so far is the evidence the
-build rests on: the adapters that let DeltaRecon run two cores other people wrote, the cut rule,
-which says which part of the history of each core serves development and which part is held
-back, and the scripts that derive the cases of a stretch from walks over it and make the clones
-to work on them.
+build rests on: the adapters that let DeltaRecon run three cores, two that other people wrote and
+a test bed of our own, the cut rule, which says which part of the history of each core serves
+development and which part is held back, and the scripts that derive the cases of a stretch from
+walks over it and make the clones to work on them.
 
 ## Limits
 
@@ -51,11 +51,10 @@ made, see "The case lists"; no code gives them to an agent yet. The clipped clon
 cannot stand in for them. All of them end at the last state of the development stretch: a case
 that ends earlier would still show later revisions, and a held-back case is not in them.
 
-The model points of a state of GETTSIM or OasisLMF can be read today through DeltaRecon:
-`model-points` writes the tables of the state a run read, also with the rows of model points the run
-left out. Of these rows it leaves out those that break a rule of the table, such as a repeated id,
-and names them. It is decided that the agent's command will show only the rows of the model points
-of the run. `delib-testbed` has no adapter yet, so its model points cannot be read.
+The model points of a state can be read today through DeltaRecon: `model-points` writes the tables of
+the state a run read, also with the rows of model points the run left out. Of these rows it leaves
+out those that break a rule of the table, such as a repeated id, and names them. It is decided that
+the agent's command will show only the rows of the model points of the run.
 
 Two risks remain:
 
@@ -81,7 +80,7 @@ measured on.
 
 | What | Where |
 |---|---|
-| The adapter of each core: two classes for DeltaRecon's protocol, a worker, the stage lists, a domain text, the lock of the pinned environment, the scripts that fetch the clone and build the environment. Three cores are planned; GETTSIM and OasisLMF have theirs. | `cores/<core>/` |
+| The adapter of each core: two classes for DeltaRecon's protocol, a worker, the stage lists, a domain text, the lock of the pinned environment, the scripts that fetch the clone and build the environment. For `delib-testbed` also the model points and the script that finds those a stretch cannot use. | `cores/<core>/` |
 | What every adapter does without knowing its core: reading the clone, the release identities and the history, fetching the clone, building the environment | `cores/shared/` |
 | The cut rule (the stretches of each core by commit hash), the script that checks it, the script that makes the clipped clones and the script that makes the clones of the cases | `cases/` |
 | The case list of the development stretch of a core. GETTSIM and OasisLMF have theirs. | `cases/<core>/development.json` |
@@ -96,8 +95,7 @@ stretch of its core: it holds that state and its ancestors with every file, noth
 remote. The full clones lie outside the working tree, in the folder `deltarecon-cores-clones`
 beside the repository; the full check of the cut rule reads them. No file of a core is part of
 this repository. A core is named by repository URL and commit hash. The fetch script of its
-adapter makes its clipped clone; for a core without an adapter the clip script of the cut rule
-does, see "The cut rule".
+adapter makes its clipped clone, and so does the clip script of the cut rule, see "The cut rule".
 
 The package of the agent and the folders `cores/` and `cases/` import nothing from each other.
 
@@ -182,13 +180,55 @@ the state it names and is rejected where folders are missing, unless `--input-da
 record of a run on the inputs of the first state. "The inputs of later states" in
 [DOMAIN.md](cores/oasislmf/DOMAIN.md) names these states and what to do.
 
+## The delib-testbed adapter
+
+`cores/delib_testbed/` connects our own test bed,
+[`delib-testbed`](https://github.com/Degelmann-Solutions/delib-testbed), to DeltaRecon. The core holds
+monthly projections of ten German life insurance products for modelx, built from lifelib; the
+adapter declares ten stages, one per product.
+[DOMAIN.md](cores/delib_testbed/DOMAIN.md) says what the results mean; the module text of
+`delib_testbed_adapter.py` says how a release is named and run, that of `delib_testbed_worker.py`
+when a model point counts as failed.
+
+The model points are part of this repository, not of the core: `cores/delib_testbed/points/` holds a
+stock of 2,000 per product, drawn by a generator. None of them is a real contract. The stock is the
+same at every state, so between two states only the code and the tables of the core differ. A run of
+DeltaRecon in which one model point fails has no result. A stretch therefore leaves out the points
+that fail at one of its states; 19,025 of 20,000 stay on the development stretch.
+`points/development.json` names the others with the state and the message of the core.
+`find_points.py` wrote it before any walk, and is needed again only for another stretch or
+another stock.
+
+Make the clipped clone and build the pinned environment, which holds the model points, once:
+
+```
+uv run python cores/delib_testbed/fetch.py
+uv run python cores/delib_testbed/build_environment.py
+```
+
+Then DeltaRecon runs a state with the options of this adapter:
+
+```
+uv run deltarecon request --revision 3efd34e --stage testbed_sofortrente --label first \
+    --run-id sofortrente-first --output runs/sofortrente/first/request.json \
+    --engine delib_testbed_adapter:DelibTestbedAdapter --engine-path cores/delib_testbed
+uv run deltarecon run runs/sofortrente/first/request.json \
+    --engine delib_testbed_adapter:DelibTestbedAdapter --engine-path cores/delib_testbed
+```
+
+`--workers` is the number of processes that share the model points; it changes no value. With
+four processes a run takes ten seconds to one minute, by stage. A run of the largest stage,
+`testbed_riester_rente`, writes about 200 MB and needs 4 GB of memory.
+
+No revision of the core holds the model points of a run, so no release names `input_data` and a walk
+has no inputs to hold. The digest of the model points is part of `engine_version` instead. For the
+same reason `model-points` and `breakdown` need the pinned environment here.
+
 ## The cut rule
 
 [cases/cut_rule.toml](cases/cut_rule.toml) says which part of the history of each core serves
-the development of the agent and which part is held back to measure it. The three cores are
-GETTSIM, [OasisLMF](https://github.com/OasisLMF/OasisLMF) and
-[`delib-testbed`](https://github.com/Degelmann-Solutions/delib-testbed). Per core the rule names
-three stretches, `development`, `measurement` and `acceptance`, oldest first, and a target length
+the development of the agent and which part is held back to measure it. Per core, GETTSIM,
+OasisLMF and `delib-testbed`, the rule names three stretches, `development`, `measurement` and `acceptance`, oldest first, and a target length
 by which every stretch is cut into sections. A stretch is the first-parent chain from its last
 commit back to its first one; the rule gives both commits and the number of revisions. Its
 header says how it counts, what each set is for, what happens when a state does not run, and
@@ -232,7 +272,7 @@ A case list names the deviations of a stretch that the agent is given to explain
 DeltaRecon walks the stretch, which runs every state of it, and a script derives the list from the
 walk results and the cut rule. Walk every stage the adapter declares, including those without a
 deviation. Use all model points and hold the input data of the first state of the stretch for every
-run. These commands walk one of the 16 stages of GETTSIM on its development stretch.
+run; the releases of `delib-testbed` name none, so there is nothing to hold. These commands walk one of the 16 stages of GETTSIM on its development stretch.
 
 ```
 STAGE=gettsim_kiz
@@ -366,6 +406,8 @@ bring along. The second command runs the tests on the real cores, one walk over 
 stretch of GETTSIM included; it makes the clipped clones and builds the environments by script when
 they are missing. A folder behind it restricts it to one core, for example `tests/cores/gettsim`.
 The tests of OasisLMF compute all its stages four times and take about 25 minutes on 24 threads.
+Those of `delib-testbed` take about 40 minutes one after another, and about ten when several
+processes share the stages, for example `-k sofortrente`.
 
 ## Licence
 
