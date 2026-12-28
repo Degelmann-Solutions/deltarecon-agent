@@ -164,7 +164,9 @@ nothing of their effect on this stage is left out.
 
 A revision can also be split into elements, each a hunk of a file it changes, or a whole file it
 adds, deletes, or changes when the file is not UTF-8 before or after, and any subset of them
-applied to the state before it. The split is of a stage. It takes the files of the classes
+applied to the state before it. The revisions between two states can be split together, and a
+selection of their elements applied to the older state; one that leaves out an earlier element a
+later one was made on is rejected. The split is of a stage. It takes the files of the classes
 `code` and `parameter` and the table of the stage, under each file name the table has had; it
 leaves out the tables of other stages, every path without a class, and a file whose content
 stays the same, as when only its mode changes. A table element applies to the table the run
@@ -186,18 +188,18 @@ For a whole state, a rename applies to a commit that is the renaming revision or
 its ancestors. For the commit of the code it decides the names passed to the core; for the
 commit of the table it decides the file name and the header that are read.
 
-For a state that applies a subset of the elements of a revision, the names follow the content
-of that state. Of the names a column or the table file has had, the one that stands there applies
-when it is exactly one; otherwise the name of the release the elements are applied to, by the
-rule for a whole state. A column passed to the core counts as standing when it is a whole word
-of a file of the class `code`; a column read from the table, when it is a name of the header of
-that table; the table file, when the file is present. Code and table are judged each for
-itself: a subset with the renaming code and without the renamed table passes the new name to the
-core and reads the old one from the table. Half a rename is not bridged: code that holds both
-names is passed the name of the release, and the model points fail on what the core then raises.
-A subset that deletes the table file without adding it under another name leaves the stage
-without a table, and the run ends with an error; one that adds the new file and keeps the old
-one reads the file of the release.
+For a state that applies a subset of the elements of one or several revisions, the names follow
+the content of that state. Of the names a column or the table file has had, the one that stands
+there applies when it is exactly one; otherwise the name of the release the elements are applied
+to, by the rule for a whole state. A column passed to the core counts as standing when it is a
+whole word of a file of the class `code`; a column read from the table, when it is a name of the
+header of that table; the table file, when the file is present. Code and table are judged each
+for itself: a subset with the renaming code and without the renamed table passes the new name to
+the core and reads the old one from the table. Half a rename is not bridged: code that holds
+both names is passed the name of the release, and the model points fail on what the core then
+raises. A subset that deletes the table file without adding it under another name leaves the
+stage without a table, and the run ends with an error; one that adds the new file and keeps the
+old one reads the file of the release.
 
 ## Model point tables
 

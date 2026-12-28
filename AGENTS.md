@@ -90,8 +90,9 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
   model answer. Check inclusion-minimality across the whole case. A change and its later reversal
   can cancel across revisions. Single omissions and group tests can disprove an answer, but
   confirmation requires ruling out every proper subset. An incomplete check leaves the answer
-  unconfirmed. In DeltaRecon 3.6, `isolate` seeks within one revision a set that fails without any one
+  unconfirmed. In DeltaRecon 0.3.0, `isolate` seeks within one revision a set that fails without any one
   of its elements and without any one of its groups, the elements over all files that share an
   identifier; it does not rule out every proper subset. The rule for a whole case is decided and the
-  check is still to be built.
+  check is still to be built. A run can take a selection over all revisions of a case, from the manifest
+  of `elements --older --newer`; one rejected with `elements_not_applicable` does not reproduce it.
 - The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it. The held-back history is closed to it too: it reads no message and no diff of a revision in a measurement or acceptance stretch, neither in a clone nor on GitHub. So is the folder of the full clones, `../deltarecon-cores-clones`, apart from the full check of the cut rule. The clipped clones hold no held-back history and so guard against reading it by accident; the repositories of the cores are public, so this rule stays.

@@ -130,11 +130,12 @@ uv run deltarecon run runs/kindergeld/first/request.json \
 `replay`, `regression`, `derive`, `walk`, `search`, `isolate`, `elements`, `model-points` and
 `breakdown` of DeltaRecon take the same two options. A walk or a search that holds the input data
 names the revisions whose change of a table it does not show, and which of them change the table of
-the stage. `elements` splits a revision into its elements, and any subset of them runs on the
-state before it; the module text of `gettsim_adapter.py` says how. `isolate` reads the folder of a
-walk or a search and searches the elements of one revision for a set that reproduces its change of
-the result and no longer does without any one of its elements or any one of its groups, the elements
-over all files that share an identifier.
+the stage. `elements` splits a revision into its elements, and any subset of them runs on the state
+before it. With `--older` and `--newer` it splits every revision between two states, and a selection
+of their elements runs on the older state; the module text of `gettsim_adapter.py` says how.
+`isolate` reads the folder of a walk or a search and searches the elements of one revision for a set
+that reproduces its change of the result and no longer does without any one of its elements or any
+one of its groups, the elements over all files that share an identifier.
 `model-points` writes the model point tables of the state a recorded run read, and `breakdown`
 breaks a comparison down by the attributes of its model points; neither needs the pinned
 environment. [DOMAIN.md](cores/gettsim/DOMAIN.md) says what the tables hold.
@@ -175,9 +176,10 @@ run of a state takes longer, because it compiles functions of the core. The adap
 deleted while no run is active.
 
 From state 41 of the stretch on, counted from 0, the core has moved or deleted many of these test
-folders. A later state therefore runs on the inputs of the first one: `regression`, `walk`, `search` and
-`isolate` hold them when they start from a run of the first state. `request` takes the inputs of the
-state it names and is rejected where folders are missing. "The inputs of later states" in
+folders. A later state therefore runs on the inputs of the first one: `regression`, `walk`, `search`
+and `isolate` hold them when they start from a run of the first state. `request` takes the inputs of
+the state it names and is rejected where folders are missing, unless `--input-data-from` names the
+record of a run on the inputs of the first state. "The inputs of later states" in
 [DOMAIN.md](cores/oasislmf/DOMAIN.md) names these states and what to do.
 
 ## The cut rule
@@ -273,8 +275,9 @@ Keep `run-record.json` and the request and response it names. Only a run with ou
 `error` on that stage and revision, with all model points, no target and no enabled changes, counts
 as evidence. The script checks the hashes and the release identities. All these runs and both
 recorded ends of the walk still use the input data of state 0, even if it failed. To make a request
-for a later state on those inputs, use the adapter's `describe` with that state as `revision` and
-the commit of state 0 as `input_revision` for the `release` in the request before running it.
+for a later state on those inputs, name the record of a succeeded run of the stage on them with
+`request --input-data-from`. While there is none, use the adapter's `describe` with that state as
+`revision` and the commit of state 0 as `input_revision` for the `release` in the request.
 
 The script compares the results of the two end states of each section of the cut rule without
 running the core. A case is one quantity of one stage that deviates between them. The quantities
@@ -325,8 +328,11 @@ goes to files outside the working tree as well.
 
 ## What counts as an explanation
 
-The rule is decided. The program that checks it, including how to run a selection across revisions,
-is still to be built.
+The rule is decided. The program that checks it is still to be built. DeltaRecon 0.3.0 runs what it
+has to check: `elements --older --newer` splits every revision between the two ends of a case, and a
+run applies any selection of these elements to the older end. When an element was made on lines that
+an earlier one wrote and the selection leaves that one out, the run is rejected with
+`elements_not_applicable`. Such a selection does not reproduce the case.
 
 An answer selects elements by revision and element ID. Together they must reproduce the deviation
 of the whole case. Starting at the older end, take only those changes, in revision order, on the
@@ -339,7 +345,7 @@ Any selection meeting both conditions is right, so the list holds no model answe
 later reversal can cancel across revisions. If leaving out both still explains the case, the answer
 with both fails even when leaving out either one alone would change the result.
 
-In DeltaRecon 3.6, `isolate` looks within one revision for a set that no longer reproduces the change
+In DeltaRecon 0.3.0, `isolate` looks within one revision for a set that no longer reproduces the change
 without any one of its elements or any one of its groups, the elements over all files that share an
 identifier. That is less than the rule asks for. Testing single omissions or chosen groups can
 disprove an answer. To confirm it, the program must rule out every proper subset over the whole

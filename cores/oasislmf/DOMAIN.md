@@ -217,7 +217,9 @@ applied. Among them it names those that change an input file of the stage (`not_
 
 A revision can also be split into elements, each a hunk of a file it changes, or a whole file it
 adds, deletes, or changes when the file is not UTF-8 before or after, and any subset of them
-applied to the state before it. The split is of a stage. It takes the files of the class `code` and
+applied to the state before it. The revisions between two states can be split together, and a
+selection of their elements applied to the older state; one that leaves out an earlier element a
+later one was made on is rejected. The split is of a stage. It takes the files of the class `code` and
 the input files of the folders of the stage; it leaves out the input files of other folders, every
 path without a class, and a file whose content stays the same. An element of an input file
 applies to the input files the run reads, which are those of the input data of the release.
@@ -240,14 +242,16 @@ So the later code of a stage is to be run on held input data, those of the first
 
 - `regression` from a run of the first state holds its input data, and so do `walk`, `search` and
   `isolate` after it.
-- `request` names no input revision: a request takes the input data of the state it names. In the
-  stages of the table it is therefore rejected from the state given there on, with
-  `unknown_reference` and the names of the first folders that lack a file.
-- To write a request for a whole later state on the inputs of the first one, take the release from
-  the adapter's `describe` with an `input_revision`; the README says how, in "The case lists".
-- A request for a subset of the elements of a revision names the state before the revision, and so
-  its input data. Where that state is rejected, the subset cannot be requested: on the inputs of the
-  first state it runs inside `isolate` alone.
+- `request` takes the input data of the state it names. In the stages of the table it is therefore
+  rejected from the state given there on, with `unknown_reference` and the names of the first
+  folders that lack a file. With `--input-data-from` and the record of a succeeded run on the inputs
+  of the first state it takes these instead.
+- A request for a subset of the elements of one revision names the state before the revision and
+  needs the option as soon as that state is rejected.
+- A selection of the elements between the first state and a later one runs on the first state and so
+  on its inputs. The elements of the class `data` hold the deletions of the table: with one that
+  deletes a required file the run ends with an error. All elements but those of this class give the
+  later code on the inputs of the first state.
 
 ## Model point tables
 

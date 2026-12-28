@@ -6,7 +6,8 @@ The behaviours of the adapter, each with the tests that hold it:
   ``test_a_folder_names_further_loss_factors``, ``test_a_text_that_is_no_loss_factor_ends_the_run``
 - held inputs: ``test_a_walk_holds_the_inputs_after_a_revision_that_deletes_a_folder``,
   ``test_the_inputs_are_held_or_move_with_the_revisions``,
-  ``test_a_search_finds_the_revisions_that_move_a_value``
+  ``test_a_search_finds_the_revisions_that_move_a_value``,
+  ``test_a_later_state_is_requested_on_the_inputs_of_a_recorded_run``
 - a selection: ``test_a_run_of_a_selection_returns_the_values_of_the_full_run``,
   ``test_a_selection_computes_its_folders_at_its_factors_alone``
 - inputs that lack folders of the stage: ``test_a_state_that_lacks_folders_of_the_stage_is_refused``,
@@ -21,6 +22,8 @@ The behaviours of the adapter, each with the tests that hold it:
 - the files of a revision and a subset of its elements: ``test_the_files_of_a_revision_are_those_the_stage_uses``,
   ``test_every_element_gives_its_own_effect_alone``, ``test_an_input_element_applies_to_the_file_a_call_sees``,
   ``test_a_faulty_set_of_elements_is_refused``, ``test_a_subset_run_is_replayed_exactly``
+- the elements of several revisions: ``test_a_selection_over_several_revisions_gives_its_own_state``,
+  ``test_an_element_without_the_earlier_one_it_was_made_on_is_refused``
 - a foreign or unknown revision, a cut-off clone, an option: ``test_a_foreign_or_unknown_revision_is_refused``,
   ``test_a_shallow_clone_has_no_history``, ``test_an_engine_option_is_a_usage_error``; a release identity
   the adapter does not record: ``test_a_release_identity_the_adapter_does_not_record_is_refused``; a commit
@@ -46,6 +49,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import itertools
 import json
 import re
 import shutil
@@ -500,6 +504,68 @@ def test_a_subset_run_is_replayed_exactly(standin, deltarecon, tmp_path):
     assert export(folder / "results.csv")[1] == standin.expected(DIRECT, standin.spec("parts", surcharge=0))
     assert deltarecon("replay", record) == 0
     assert (folder / "results.csv").read_bytes() == (folder / "replay" / "results.csv").read_bytes()
+
+
+def split_between(standin, deltarecon, output: Path, stage: str, older: str, newer: str) -> dict[str, list[dict]]:
+    """The elements of every revision after the state ``older`` up to ``newer``, through the command
+    ``elements``, which writes the manifest ``output``; by the name of their revision."""
+    assert deltarecon("elements", "--older", standin.revisions[older], "--newer", standin.revisions[newer], "--stage",
+                      stage, "--label", "N", "--output", output) == 0
+    names = {revision: name for name, revision in standin.revisions.items()}
+    changes = {}
+    for change in stored(output)["changes"]:
+        changes.setdefault(names[change["realisation"]["revision"]], []).append(change)
+    return changes
+
+
+def test_a_selection_over_several_revisions_gives_its_own_state(standin, deltarecon, tmp_path):
+    """``r1`` changes the code, ``r2`` an input file, ``r3`` deletes two folders of the stage, and ``r4``
+    changes a rule table. Any selection without ``r3`` runs on ``r0``; with ``r3`` the state lacks
+    folders. All elements but those of the input files give the later code on the inputs of ``r0``."""
+    changes = split_between(standin, deltarecon, tmp_path / "elements.json", CONDITIONS, "r0", "r5")
+    assert {name: {change["class"] for change in own} for name, own in changes.items()} == {
+        "r1": {"code"}, "r2": {"data"}, "r3": {"data"}, "r4": {"code"}}
+    members = {"r1": {"factor": 2}, "r2": {"raised": ("insurance_conditions/sc5",)}, "r4": {"surcharge": 8}}
+    release, seen = standin.release("N", "r0"), []
+    for size in range(4):
+        for names in itertools.combinations(members, size):
+            state = standin.spec("r0", **{key: value for name in names for key, value in members[name].items()})
+            values = state_values(standin, CONDITIONS, release, [change for name in names for change in changes[name]])
+            assert values == standin.expected(CONDITIONS, state), names
+            assert values not in seen, names
+            seen.append(values)
+    assert len(seen) == 8
+    code = [change for own in changes.values() for change in own if change["class"] == "code"]
+    assert state_values(standin, CONDITIONS, release, code) == standin.expected(CONDITIONS, "r5", "r0")
+    error = refusal(standin, CONDITIONS, release, [change for own in changes.values() for change in own])
+    assert type(error) is RuntimeError and "leave the state without input files of 2 of the 5" in str(error)
+
+
+def test_an_element_without_the_earlier_one_it_was_made_on_is_refused(standin, deltarecon, tmp_path, scratch):
+    """``repaired`` takes the broken line of ``unloadable`` back. Without ``unloadable`` there is no such line."""
+    changes = split_between(standin, deltarecon, tmp_path / "elements.json", DIRECT, "r0", "repaired")
+    back, release = element(changes["repaired"], "oasislmf/__init__.py"), standin.release("N", "r0")
+    rejection = refusal(standin, DIRECT, release, [back])
+    assert (rejection.code, rejection.change_ids) == ("elements_not_applicable", [back["id"]])
+    assert list(scratch.iterdir()) == []  # nothing was restored
+    assert state_values(standin, DIRECT, release, [*changes["unloadable"], *changes["repaired"]]) == \
+        standin.expected(DIRECT, "repaired")
+
+
+def test_a_later_state_is_requested_on_the_inputs_of_a_recorded_run(standin, deltarecon, tmp_path, capsys):
+    """``r3`` deletes the one folder of the stage. A request for a later state is refused, and with
+    ``--input-data-from`` it takes the input files of the recorded run."""
+    first = recorded(deltarecon, tmp_path / "first", DIRECT, standin.revisions["r0"])
+    request = tmp_path / "request.json"
+    arguments = ["request", "--revision", standin.revisions["r4"], "--stage", DIRECT, "--label", "N", "--run-id",
+                 "later", "--output", request]
+    capsys.readouterr()
+    assert deltarecon(*arguments) == 1
+    assert capsys.readouterr().out.startswith("request: rejected\ndiagnostic: unknown_reference: ")
+    assert deltarecon(*arguments, "--input-data-from", first) == 0
+    assert stored(request)["release"] == standin.release("N", "r4", "r0")
+    assert deltarecon("run", request) == 0
+    assert export(tmp_path / "results.csv")[1] == standin.expected(DIRECT, "r4", "r0")
 
 
 # --- a foreign or unknown revision, a cut-off clone, an option ------------------------------

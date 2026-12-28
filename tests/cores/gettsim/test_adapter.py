@@ -43,6 +43,9 @@ The behaviours of the adapter, each with the tests that hold it:
   ``test_half_a_rename_passes_the_name_of_the_base_release``,
   ``test_code_and_table_may_use_different_names``; a set that does not apply:
   ``test_a_mixed_or_faulty_set_of_elements_is_refused``
+- the elements of several revisions: ``test_any_selection_over_several_revisions_gives_its_own_state``,
+  ``test_all_elements_between_two_states_give_the_newer_one``,
+  ``test_an_element_without_the_earlier_one_it_was_made_on_is_refused``
 - the order of the refusals of ``open``: ``test_open_refuses_in_a_fixed_order``
 - the model point tables: of a whole state ``test_the_model_point_table_of_a_whole_state``; of a
   revision state ``test_the_table_of_a_revision_state_is_held_or_moves``; of a subset state
@@ -65,6 +68,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import itertools
 import json
 import re
 import shutil
@@ -1040,6 +1044,62 @@ def test_a_mixed_or_faulty_set_of_elements_is_refused(standin, scratch):
     faulty["realisation"]["path"] = "gettsim/standin.py"
     rejection = refused(standin, CHILD_BENEFIT, release, [faulty])
     assert (rejection.code, rejection.change_ids) == ("invalid_manifest", [faulty["id"]])
+    assert list(scratch.iterdir()) == []  # nothing was restored
+
+
+def split_between(standin, deltarecon, output: Path, stage: str, older: str, newer: str) -> dict[str, list[dict]]:
+    """The elements of every revision after the state ``older`` up to ``newer``, through the command
+    ``elements``, which writes the manifest ``output``; by the name of their revision."""
+    assert deltarecon("elements", "--older", standin.revisions[older], "--newer", standin.revisions[newer], "--stage",
+                      stage, "--label", "N", "--output", output) == 0
+    names = {revision: name for name, revision in standin.revisions.items()}
+    changes = {}
+    for change in stored(output)["changes"]:
+        changes.setdefault(names[change["realisation"]["revision"]], []).append(change)
+    return changes
+
+
+def test_any_selection_over_several_revisions_gives_its_own_state(standin, deltarecon, tmp_path):
+    """``r1`` changes a parameter, ``r2`` the code and ``r3`` the table. Each selection of the three on
+    ``r0`` gives the values and the table of a state that no revision has, but for those along the history."""
+    changes = split_between(standin, deltarecon, tmp_path / "elements.json", CHILD_BENEFIT, "r0", "r3")
+    assert {name: {change["class"] for change in own} for name, own in changes.items()} == {
+        "r1": {"parameter"}, "r2": {"code"}, "r3": {"data"}}
+    members, release = {"r1": {"rate": 3}, "r2": {"factor": 2}, "r3": {"variant": 1}}, standin.release("N", "r0")
+    seen = []
+    for size in range(4):
+        for names in itertools.combinations(members, size):
+            enabled = [change for name in names for change in changes[name]]
+            state = standin.spec("r0", **{key: value for name in names for key, value in members[name].items()})
+            values = subset_values(standin, CHILD_BENEFIT, release, enabled)
+            assert values == standin.expected(CHILD_BENEFIT, state), names
+            assert values not in seen, names
+            seen.append(values)
+            (table,) = tables_of(standin, CHILD_BENEFIT, release, enabled)
+            assert [row[0] for row in table.rows] == list(values), names
+    assert len(seen) == 8
+
+
+@pytest.mark.parametrize("stage", [CHILD_BENEFIT, RENT, FAVORABILITY, HOUSING])
+def test_all_elements_between_two_states_give_the_newer_one(standin, deltarecon, tmp_path, stage):
+    """Over the renames of two columns and of a table. Without the elements of the table the newer code
+    runs on the table of the older state, as a run that holds the input data does."""
+    changes = [change for own in split_between(standin, deltarecon, tmp_path / "elements.json", stage, "r0",
+                                               "r8").values() for change in own]
+    release = standin.release("N", "r0")
+    assert subset_values(standin, stage, release, changes) == standin.expected(stage, "r8")
+    held = subset_values(standin, stage, release, [change for change in changes if change["class"] != "data"])
+    assert held == standin.expected(stage, "r8", "r0")
+
+
+def test_an_element_without_the_earlier_one_it_was_made_on_is_refused(standin, deltarecon, tmp_path, scratch):
+    """``r6`` moves the housing benefit table whose header ``r4`` changed. Without ``r4`` the file of the
+    state is not the one ``r6`` deletes."""
+    changes = split_between(standin, deltarecon, tmp_path / "elements.json", HOUSING, "r0", "r6")
+    deleted, added = changes["r6"]
+    assert (deleted["realisation"]["path"], added["prerequisites"]) == (table_path("test_dfs_wg.csv"), [])
+    rejection = refused(standin, HOUSING, standin.release("N", "r0"), [deleted, added])
+    assert (rejection.code, rejection.change_ids) == ("elements_not_applicable", [deleted["id"]])
     assert list(scratch.iterdir()) == []  # nothing was restored
 
 

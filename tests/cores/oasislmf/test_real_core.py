@@ -29,7 +29,8 @@ What the stage lists and ``DOMAIN.md`` say of the core, by test:
 - the amounts, their signs and their order: ``test_the_amounts_are_what_the_domain_text_says``; a location
   with several rows: ``test_every_row_of_a_location_enters_the_calculation``;
 - the classes of the 100 revisions of the stretch and their elements: ``test_the_classes_of_the_development_stretch``,
-  ``test_the_elements_of_the_development_stretch``;
+  ``test_the_elements_of_the_development_stretch``; together those of the code give the last state on the
+  inputs of the first one: ``test_the_elements_of_the_whole_stretch_give_the_last_state``;
 - every state is found on the inputs of the first one, and on its own where it has them:
   ``test_every_state_runs_on_the_inputs_of_the_first_one_and_some_on_their_own``.
 """
@@ -549,6 +550,30 @@ def test_the_elements_of_the_development_stretch(stretch):
     assert sum(not changes for changes in elements) == 23
     assert [(number, len(changes)) for number, changes in enumerate(elements, 1)
             if any(change["class"] == "data" for change in changes)] == [(41, 47)]
+
+
+def test_the_elements_of_the_whole_stretch_give_the_last_state(first_runs, last_regressions, tmp_path):
+    """The 493 elements of code of the 100 revisions, on the first state, write the export of the last state on
+    the inputs of the first one, byte for byte. With those of the input files the state lacks five folders."""
+    stage, results = "oasislmf_insurance", {}
+    held = (last_regressions / stage / "run" / "results.csv").read_bytes()
+    assert held != (first_runs / stage / "results.csv").read_bytes()
+    output = tmp_path / "elements.json"
+    assert command("elements", "--older", FIRST, "--newer", LAST, "--stage", stage, "--label", "first", "--output",
+                   output) == 0
+    changes = stored(output)["changes"]
+    for name, enabled in (("all", changes), ("code", [change for change in changes if change["class"] == "code"])):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "elements.json").write_bytes(output.read_bytes())
+        assert command("request", "--revision", FIRST, "--stage", stage, "--label", "first", "--run-id", name,
+                       "--output", folder / "request.json", "--manifest", folder / "elements.json", "--enable",
+                       *(change["id"] for change in enabled)) == 0
+        results[name] = len(enabled), command("run", folder / "request.json")
+    assert results == {"all": (540, 1), "code": (493, 0)}
+    assert (tmp_path / "code" / "results.csv").read_bytes() == held
+    (diagnostic,) = stored(tmp_path / "all" / "response.json")["diagnostics"]
+    assert "leave the state without input files of 5 of the 23 test folders" in diagnostic["message"]
 
 
 def test_every_state_runs_on_the_inputs_of_the_first_one_and_some_on_their_own(git_dir, stretch):
