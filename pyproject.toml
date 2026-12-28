@@ -24,7 +24,7 @@ package = false
 python-preference = "only-managed"
 
 [tool.uv.sources]
-degelmann-deltarecon = { git = "https://github.com/Degelmann-Solutions/deltarecon", rev = "e452e94a11ef1fe9212947f69790ed3abb0e6fee" }
+degelmann-deltarecon = { git = "https://github.com/Degelmann-Solutions/deltarecon", rev = "6763f2c041743bd5d4a3c362479106257bd46420" }
 
 # A test marked real_core reads the clone of a core under repositories/ and computes in the
 # environment under environments/. It is deselected by default; run it with

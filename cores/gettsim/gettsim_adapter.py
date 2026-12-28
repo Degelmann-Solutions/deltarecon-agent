@@ -109,24 +109,30 @@ enabled revision that is no commit of the clone with ``invalid_manifest``, both 
 is restored. A revision state that lacks the package or the table cannot be restored and ends
 the run with the outcome ``error``.
 
-A change of the type ``revision_element`` names a part of one commit; DeltaRecon's command
-``elements`` splits a commit into them, from what ``revision_files`` gives: the files of the
-classes ``code`` and ``parameter`` the commit changes against its first parent, and the table of
-the stage under each of its file names. A path without a class, a table of another stage, and a
-path whose content stays the same, as when only its mode changes, are left out. The enabled
-elements give a subset state: the release of the request with the contents
-``degelmann.deltarecon.elements.subset_contents`` computes laid over its files, a table of the
-stage over the table of the input-data commit, every other file over the package of the state
-commit. The adapter writes no diff code of its own. A file an element touches must be, in that
-release, the file before the commit; for the table that is the table the worker reads, never
-the copy in the package of the state commit. A set that mixes elements with revisions, elements
-of two commits, and a faulty element are rejected with ``invalid_manifest``, an element of
-another source with ``unsupported_realisation``, all before anything is restored. A subset state
-whose elements delete the table file and leave no other file name of it ends the run with the
-outcome ``error``. ``revision_files`` reads a commit by any name Git reads, as ``describe``
-does; a commit without a first parent, a name the clone lacks, and a tree with a file that is
-not a regular one or whose content the clone does not hold are rejected with
-``unknown_reference``.
+A change of the type ``revision_element`` names a part of one commit. DeltaRecon's command
+``elements`` splits a commit into them, or every commit after an older state up to a newer one,
+which it calls a span. It takes what ``revision_files`` gives for each commit: the files of the
+classes ``code`` and ``parameter`` the commit changes against its first parent, and the table of the
+stage under each of its file names. A path without a class, a table of another stage, and a path
+whose content stays the same, as when only its mode changes, are left out. ``revision_files`` reads
+a commit by any name Git reads, as ``describe`` does; a commit without a first parent, a name the
+clone lacks, and a tree with a file that is not a regular one or whose content the clone does not
+hold are rejected with ``unknown_reference``.
+
+The enabled elements give a subset state: the release of the request with the contents
+``degelmann.deltarecon.elements.subset_contents`` computes laid over its files, a table of the stage
+over the table of the input-data commit, every other file over the package of the state commit. The
+adapter writes no diff code of its own. For elements of one commit, each file they touch must be, in
+that release, the file before the commit. For elements of a span, each file that any element of the
+span touches, enabled or not, must be that of the older state, except the table when no element of
+it is enabled. The table is always the one the worker reads, never the copy in the package of the
+state commit.
+
+A set that mixes elements with revisions, elements of two commits that name no span, and a faulty
+element are rejected with ``invalid_manifest``, an element of another source with
+``unsupported_realisation``, and an element of a span that needs an earlier one the set leaves out
+with ``elements_not_applicable``, all before anything is restored. A subset state whose elements
+delete the table file and leave no other file name of it ends the run with the outcome ``error``.
 
 Model point tables
 ------------------

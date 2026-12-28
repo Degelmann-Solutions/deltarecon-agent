@@ -98,11 +98,12 @@ The adapter realises changes of two types of the source ``git``. A ``revision`` 
 adapter restores the state after the last enabled revision, on the input files of that commit or,
 with ``changes.hold`` naming ``input_data``, on those of the release. A ``revision_element`` names a
 part of one commit, from the files ``revision_files`` gives: the files of the class ``code`` and the
-input files of the folders of the stage. The enabled elements give a subset state: the release of
-the request with the contents ``degelmann.deltarecon.elements.subset_contents`` computes laid over
-its files. An input file of another stage, or of a folder in no stage, is left out. A state whose
-folders lack an input file, and a package that cannot be imported, end the run with the outcome
-``error``. What is refused before that stands in ``git_core``.
+input files of the folders of the stage. The enabled elements, of one commit or of every commit
+between two states, give a subset state: the release of the request with the contents
+``degelmann.deltarecon.elements.subset_contents`` computes laid over its files. An input file of
+another stage, or of a folder in no stage, is left out. A state whose folders lack an input file,
+and a package that cannot be imported, end the run with the outcome ``error``. What is refused
+before that stands in ``git_core``.
 
 Model point tables
 ------------------

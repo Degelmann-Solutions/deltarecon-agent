@@ -493,9 +493,10 @@ class GitAdapter:
     def _state(self, stage, revision, input_revision, enabled, repositories, hold):
         """The state of ``open`` and ``model_point_tables``, from the state commit and the
         input-data commit of the release: the Git folder of the clone, the files of the state, and
-        the content of each file the enabled elements of one revision touch, empty without an
-        element. Raises the rejections that follow the identity, in the order of ``open``, and a
-        ``RuntimeError`` when the state after the last enabled revision cannot be restored."""
+        the content of each file the enabled elements touch, those of one revision or of a span of
+        revisions, empty without an element. Raises the rejections that follow the identity, in the
+        order of ``open``, and a ``RuntimeError`` when the state after the last enabled revision
+        cannot be restored."""
         git_dir = self.core.clone(repositories)
         state = self.locate(git_dir, stage, revision, input_revision)
 

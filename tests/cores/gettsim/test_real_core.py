@@ -27,7 +27,7 @@ The acceptance of the model point tables, by test:
   exit status 0 and writes the same bytes twice; no attribute of a breakdown is pinned:
   ``test_a_breakdown_of_each_comparison_to_the_last_state``.
 
-The acceptance under contract 3.6 of DeltaRecon, by test:
+The acceptance of the search inside a revision, by test:
 
 - the revisions of the development stretch that change what a stage uses, for every stage, are
   those whose files ``revision_files`` gives: ``test_the_classes_of_the_development_stretch``;
@@ -46,7 +46,10 @@ The acceptance of the elements of a revision, by test:
   after: ``test_the_empty_and_the_full_set_give_the_states_before_and_after``;
 - the code and parameter elements of a revision on the inputs of the first state give the values
   of the state after on them: ``test_code_and_parameters_run_on_the_inputs_of_the_first_state``;
-- code and table may stand under different names: ``test_a_rename_in_the_code_alone_or_in_the_table_alone``.
+- code and table may stand under different names: ``test_a_rename_in_the_code_alone_or_in_the_table_alone``;
+- the elements of all revisions of the development stretch, on the first state, give the last one, and
+  two of them give the deviation of ``gettsim_kiz`` over the stretch:
+  ``test_the_elements_of_the_whole_stretch_give_the_last_state``.
 
 The acceptance of the case list, by test:
 
@@ -503,6 +506,40 @@ def test_a_search_and_an_isolation_name_the_elements_of_the_deviation(first_runs
     assert kept == result["selected"]
     assert result["without_groups"] == [{"elements": kept, "reproduces": False}]  # nothing is left to run
     assert result["counts"]["does_not_apply"] == 0
+
+
+def test_the_elements_of_the_whole_stretch_give_the_last_state(first_runs, last_regressions, tmp_path):
+    """127 elements of 27 revisions on the first state. All of them write the export of the last state, byte
+    for byte, and those of code and parameters that of the last state on the table of the first one. So do two
+    elements of ``780bdae`` alone, the parameters it replaces and the code that reads them: over the whole
+    stretch nothing else moves a value. Neither of the two runs without the other."""
+    output, stage = tmp_path / "elements.json", "gettsim_kiz"
+    assert command("elements", "--older", FIRST, "--newer", LAST, "--stage", stage, "--label", "first", "--output",
+                   output) == 0
+    changes = stored(output)["changes"]
+    assert Counter(change["class"] for change in changes) == {"code": 82, "parameter": 43, "data": 2}
+    assert len({change["realisation"]["revision"] for change in changes}) == 27
+    pair = [change["id"] for change in changes if change["id"].startswith("780bdae") and change["id"].endswith(
+        (":gettsim/parameters/kinderzuschlag.yaml:3", ":gettsim/transfers/kinderzuschlag/kost_unterk.py:2"))]
+    assert len(pair) == 2
+
+    def run(name: str, state: str, enabled=()) -> bytes | None:
+        """The export of the elements ``enabled`` on ``state``, ``None`` when the run fails."""
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "elements.json").write_bytes(output.read_bytes())
+        options = ["--manifest", folder / "elements.json", "--enable", *enabled] if enabled else []
+        assert command("request", "--revision", state, "--stage", stage, "--label", "first", "--run-id", name,
+                       "--output", folder / "request.json", *options) == 0
+        succeeded = command("run", folder / "request.json") == 0
+        return (folder / "results.csv").read_bytes() if succeeded else None
+
+    held = (last_regressions / "kiz" / "run" / "results.csv").read_bytes()
+    assert held != (first_runs / "kiz" / "first" / "results.csv").read_bytes()
+    assert run("all", FIRST, [change["id"] for change in changes]) == run("last", LAST)
+    assert run("held", FIRST, [change["id"] for change in changes if change["class"] != "data"]) == held
+    assert run("pair", FIRST, pair) == held
+    assert [run(f"alone-{number}", FIRST, [element]) for number, element in enumerate(pair)] == [None, None]
 
 
 def test_a_rename_in_the_code_alone_or_in_the_table_alone(real_core):
