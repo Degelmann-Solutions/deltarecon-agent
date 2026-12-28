@@ -13,7 +13,9 @@ For every stage the script
 
 - checks the walk in ``<walks>/<stage>/walk`` against its recorded runs and the history. Both ends
   reproduce the recorded results. The walk covers the first-parent chain of the stretch on all
-  model points, with the input data of the first state of the stretch held throughout;
+  model points, with the input data of the first state of the stretch held throughout. An adapter
+  that can hold no kind has no input data in a revision: it computes the same at every state, and
+  there is nothing to hold;
 - requires a failed run in ``<walks>/<stage>/did-not-run/<number>`` for every state before the start
   or after the end of the walk. The number counts from 0 at the start of the stretch. The run must
   name that state, on the same inputs and in full, without enabled changes;
@@ -296,8 +298,8 @@ def read_walk(folder: Path, states: list[str], engine: Engine, repositories: Pat
                        recorded("tolerance", required=False))
     if prepared.older.request["selection"]["mode"] != "full":
         fail(f"the walk of {stage} must run all model points")
-    if "input_data" not in prepared.hold or any(engine.input_revision(release) != states[0]
-                                                 for release in prepared.releases):
+    if engine.holdable and ("input_data" not in prepared.hold or any(engine.input_revision(release) != states[0]
+                                                                      for release in prepared.releases)):
         fail(f"the walk of {stage} must hold the input data of state 0 of the stretch")
     ask_stage_classes(prepared, engine, repositories)
     result = read_walk_folder(walk_folder, prepared).result

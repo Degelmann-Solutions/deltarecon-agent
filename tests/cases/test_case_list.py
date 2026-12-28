@@ -730,6 +730,24 @@ def test_the_walk_must_hold_the_inputs_even_when_the_ends_have_the_same_points(s
     assert "must hold the input data of state 0" in failure(arguments(small, rule, tmp_path / "list.json", walks=copied))
 
 
+def test_a_core_without_input_data_in_its_revisions_has_nothing_to_hold(small, listed, rule, tmp_path, monkeypatch):
+    """On the model points of the first state the list is the one of the walks that hold them. No revision is
+    named as not shown, since none changes an input."""
+    monkeypatch.setattr(sys.modules[__name__], "ENGINE", ["--engine", "small_core:FixedInputs", *ENGINE[2:]])
+    walks = tmp_path / "walks"
+    for stage in ("alpha", "beta"):
+        walk(small.clipped, walks / stage, stage, small["m0"], small["m12"])
+    walk(small.clipped, walks / "gamma", "gamma", small["m1"], small["m11"])
+    for number in (0, 12):
+        run(small.clipped, walks / "gamma" / "did-not-run" / str(number), "gamma", small[f"m{number}"], fails=True)
+    document = derive(small, rule, tmp_path / "fixed.json", walks=walks)
+    assert any(entry["not_shown"] for entry in listed["cases"] + listed["merged"])
+    for held in listed["cases"] + listed["merged"]:
+        held["not_shown"] = []
+    for part in ("cases", "merged", "counts"):
+        assert document[part] == listed[part]
+
+
 @pytest.mark.parametrize("stage, revision, inputs, subset, fails", [
     ("gamma", "m0", "m0", None, True),     # a failed run of another state
     ("alpha", "m4", "m0", None, True),     # a failed run of another stage
