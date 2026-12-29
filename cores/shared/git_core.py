@@ -27,7 +27,10 @@ Release identity
 A release is named by one reference per kind, without an artifact. The kinds one revision fixes
 have the value ``git:<repository URL>@<full commit hash>``: those of ``state_kinds`` name one
 commit, the state commit; ``input_data`` names the commit the input data is taken from, the same
-commit or another one when a regression or a walk holds the input data. ``engine_version`` names
+commit or another one when a regression or a walk holds the input data. A core whose input no
+revision holds has no reference of that kind: its input data is the same at every state, the
+state commit stands wherever a commit of the input data is asked for, and there is nothing to
+hold. ``engine_version`` names
 the adapter and its version, the versions the descriptor of the pinned environment names, and
 the first 12 digits of the SHA-256 of what the environment was built from. No revision
 determines it. ``resolve`` and ``open`` take exactly these references and the present
@@ -44,13 +47,15 @@ cut off (a shallow clone) is a usage error wherever the history is read.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from degelmann.deltarecon.elements import REVISION_ELEMENT, subset_contents
@@ -65,6 +70,7 @@ DIGITS = 12  # how much of a SHA-256 of the pinned environment ``engine_version`
 REVISION_VALUE = re.compile(r"git:(?P<repository>[^@\s]+)@(?P<revision>[0-9a-f]{40})")
 FULL_HASH = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
+LINK = "120000"  # the mode of a symbolic link in a tree of Git
 
 
 # --- the pinned environment ----------------------------------------------------------------
@@ -101,6 +107,11 @@ class Environment:
 # --- the clone and the release identities --------------------------------------------------
 
 
+def blob_id(content: bytes) -> str:
+    """The object id Git gives a file with this content; that of a symbolic link is that of its target."""
+    return hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest()
+
+
 @dataclass(frozen=True)
 class GitCore:
     """A core in a Git repository, as its adapter names it. The methods read its clone, its
@@ -111,7 +122,8 @@ class GitCore:
     repository_url: str
     clone_name: str                # the folder of the clone below the folder of the repositories
     kinds: tuple[str, ...]         # the kinds one revision fixes, in identity order
-    state_kinds: tuple[str, ...]   # those of them that name the state commit; ``input_data`` is the other one
+    # Those of them that name the state commit. The other one is ``input_data``, where the core has it.
+    state_kinds: tuple[str, ...]
     folders: tuple[str, ...]       # the folders of a commit whose files a run takes
     environment_variable: str      # names another folder for the pinned environment
     fetch_hint: str                # the command that makes the clone
@@ -119,6 +131,9 @@ class GitCore:
     # What the environment was built from: its name in ``engine_version`` and the member of the
     # descriptor that holds its SHA-256.
     digests: tuple[tuple[str, str], ...] = (("lock", "lock_sha256"),)
+    # The symbolic links a commit may hold: the path of each and the one target it may have, as Git
+    # stores it. No path of them has a class, and the adapter makes each of them itself.
+    links: Mapping[str, str] = field(default_factory=dict)
 
     # --- the clone
 
@@ -203,8 +218,13 @@ class GitCore:
         return files
 
     def require_regular(self, revision: str, files: dict[str, tuple[str, str]]) -> None:
-        """Every entry of ``files`` is a regular file a run can restore."""
-        for path, (mode, _) in files.items():
+        """Every entry of ``files`` is a regular file a run can restore, or one of ``links`` with its target."""
+        for path, (mode, object_id) in files.items():
+            if mode == LINK and path in self.links:
+                if object_id != blob_id(self.links[path].encode("utf-8")):
+                    raise Rejection("unknown_reference", f"The commit {revision} holds the link {path} with another "
+                                    f"target than {self.links[path]}, the one the adapter restores.")
+                continue
             if mode not in ("100644", "100755") or "\\" in path or any(
                     part in ("", ".", "..", ".git") for part in path.split("/")):
                 raise Rejection("unknown_reference", f"The commit {revision} holds {path}, which is not a regular "
@@ -307,7 +327,9 @@ class GitCore:
     def recorded(self, release: dict) -> tuple[str, str]:
         """The state commit and the input-data commit of a recorded identity. Only the references
         that name them are read and checked: the identity may name another ``engine_version``, none,
-        or a kind the adapter does not record."""
+        or a kind the adapter does not record. For a core without ``input_data`` both are the state commit."""
+        if INPUT_DATA not in self.kinds:
+            return (self.state_revision(release),) * 2
         return self.state_revision(release), self.named_revision(self.values(release, (INPUT_DATA,))[INPUT_DATA])
 
     def present(self, release: dict, engine_version: str) -> tuple[str, str]:
@@ -348,7 +370,9 @@ class GitAdapter:
 
     core: GitCore
     realisations = frozenset({"revision", REVISION_ELEMENT})
-    holdable = {INPUT_DATA: frozenset({"data"})}  # the kind a run can hold, with the class of its paths
+    # The kind a run can hold, with the class of its paths; an adapter whose core has no ``input_data``
+    # declares an empty mapping.
+    holdable = {INPUT_DATA: frozenset({"data"})}
 
     # --- what the adapter gives ------------------------------------------------------------
 

@@ -13,6 +13,7 @@ The core is a Git repository that ``test_case_list.py`` writes. Its stages are t
 The engine reads the clone ``small`` in the folder ``--repositories`` names. It uses the protocol
 of DeltaRecon alone, and the first parents of the history are its main line. It names the files of a
 revision, so that the list can count its elements; it runs no state with a part of them.
+:class:`FixedInputs` is the same core with input data no revision holds.
 """
 from __future__ import annotations
 
@@ -131,3 +132,43 @@ class SmallCore:
             release = self.state_release(release, enabled[-1]["realisation"]["revision"], hold, repositories)
         values = json.loads(git(repositories, "show", f"{self._state(release, 'code_state')}:{stage}.json"))
         yield Session(stage, values, git(repositories, "show", f"{self._state(release, 'input_data')}:points.csv"))
+
+
+class FixedInputs(SmallCore):
+    """The small core on model points of its own, the same at every state: no identity names input data, no
+    kind can be held, and ``points.csv`` has no class."""
+
+    determines = frozenset({"code_state"})
+    holdable = {}
+
+    @staticmethod
+    def _identity(label, code, inputs):
+        return {"label": label, "references": [{"kind": "code_state", "value": code},
+                                               {"kind": "engine_version", "value": "small-core 1, points 1"}]}
+
+    def input_revision(self, release):
+        return self._state(release, "code_state")
+
+    def state_release(self, base, revision, hold, repositories):
+        return self._identity(base["label"], revision or self._state(base, "code_state"), "")
+
+    def history(self, older, newer, repositories):
+        history = super().history(older, newer, repositories)
+        return History(history.source, history.older, history.newer, tuple(
+            Revision(revision.id, revision.message, revision.classes - {"data"}) for revision in history.revisions))
+
+    def revision_files(self, stage, revision, repositories):
+        files = super().revision_files(stage, revision, repositories)
+        return RevisionFiles(files.source, files.before, files.revision,
+                             tuple(file for file in files.files if file.change_class != "data"),
+                             (*files.left_out, *(file.path for file in files.files if file.change_class == "data")))
+
+    def stage_classes(self, stage, older, newer, repositories):
+        return {revision: classes - {"data"} for revision, classes in
+                super().stage_classes(stage, older, newer, repositories).items() if classes - {"data"}}
+
+    @contextmanager
+    def open(self, stage, release, enabled, manifest_dir, repositories, hold=frozenset()):
+        code = enabled[-1]["realisation"]["revision"] if enabled else self._state(release, "code_state")
+        values = json.loads(git(repositories, "show", f"{code}:{stage}.json"))
+        yield Session(stage, values, "id,units\np1,1\np2,2\n")
