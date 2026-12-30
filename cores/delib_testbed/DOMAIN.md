@@ -11,9 +11,9 @@ state `3efd34e37467ee6fcbce5094d8d8e6e6ad91d8f3` to `6c6596c3dfcacf3904ab92d4053
 counts its states from the first one: state 0 to state 148.
 
 Status: the maintainer decided the stages, the rule for the model points that fail, the time basis, the
-quantities, what counts as a parameter, and that the stock is published on 2026-12-28. The kinds of the
-columns are proposed and to be confirmed with this text. Everything else was read from the code and the
-documents of the core, or measured by runs of its states.
+quantities, what counts as a parameter, and that the stock is published on 2026-12-28, and confirmed the
+kinds of the columns with this text on 2026-12-29 (see "Model point table"). Everything else was read from
+the code and the documents of the core, or measured by runs of its states.
 
 ## Stages and quantities
 
@@ -264,7 +264,7 @@ DeltaRecon's commands `model-points` and `breakdown` read the model points throu
 the state does not know is not shown. The commands need the environment with the model points the release
 names.
 
-The kinds of the columns, to be confirmed by the maintainer:
+The kinds of the columns, confirmed by the maintainer:
 
 - `key`: `point_id`, `policy_id`, `contract_id`, `host_policy_id`.
 - `date`: `issue_date`.
