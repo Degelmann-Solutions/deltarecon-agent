@@ -163,3 +163,43 @@ def test_the_two_revisions_of_oasislmf_insurance_partly_cancel_over_the_whole_st
                 if case["stage"] == "oasislmf_insurance" and case["sections"] == [1, 5]]
     assert whole["deviating_model_points"] == 20 and len(whole["contributing_steps"]) == 2
     assert whole["absolute_sum"] < whole["features"]["steps_absolute_sum"]
+
+
+def test_the_list_of_delib_testbed_holds_every_stage_of_its_adapter():
+    """All ten stages ran from the first state to the last without a move or a dropped section."""
+    stages = load("delib_testbed_stages_of_the_list",
+                  ROOT / "cores" / "delib_testbed" / "delib_testbed_stages.py").STAGES
+    document = json.loads((CASES / "delib-testbed" / "development.json").read_bytes())
+    assert len(stages) == 10
+    assert [entry["stage"] for entry in document["stages"]] == sorted(stages)
+    for entry in document["stages"]:
+        assert entry["walked"] == {"first": document["first"], "last": document["last"]}
+        assert entry["did_not_run"] == entry["moves"] == entry["dropped"] == []
+
+
+def test_delib_testbed_has_fifteen_groups_and_four_with_several_contributing_revisions():
+    """Per stage and section: the cases, the model points that deviate at most, and the revisions that
+    contribute. The annuity paid at once (``testbed_sofortrente``) has no case."""
+    document = json.loads((CASES / "delib-testbed" / "development.json").read_bytes())
+    groups = {}
+    for case in document["cases"]:
+        groups.setdefault((case["stage"].removeprefix("testbed_"), case["sections"][0]), []).append(case)
+    assert {group: (len(cases), max(case["deviating_model_points"] for case in cases),
+                    len({revision for case in cases for step in case["contributing_steps"]
+                         for revision in step["revisions"]}))
+            for group, cases in groups.items()} == {
+        ("basisrente", 3): (6, 124, 1),
+        ("berufsunfaehigkeit", 3): (3, 184, 1),
+        ("fondsgebundene_rentenversicherung", 2): (14, 111, 1),
+        ("indexpolice", 3): (5, 154, 1),
+        ("kapitallebensversicherung", 2): (13, 221, 5),
+        ("kapitallebensversicherung", 3): (4, 5, 1),
+        ("kapitallebensversicherung", 5): (10, 1643, 4),
+        ("kapitallebensversicherung", 6): (10, 1643, 19),
+        ("kapitallebensversicherung", 7): (11, 843, 18),
+        ("klassische_rentenversicherung", 2): (9, 195, 1),
+        ("klassische_rentenversicherung", 3): (2, 46, 1),
+        ("pflegerentenversicherung", 3): (3, 159, 1),
+        ("riester_rente", 2): (13, 231, 1),
+        ("risikolebensversicherung", 3): (4, 162, 1),
+        ("risikolebensversicherung", 5): (2, 1919, 1)}

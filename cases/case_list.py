@@ -456,8 +456,11 @@ def agent_commit(name: str) -> str:
     """The commit of this repository that last changed what a list follows from: this script, the cut rule and
     its script, and the adapter with the modules every adapter shares (``cores/shared/``), both apart from their
     Markdown texts. A later commit that leaves these as they are gives the same list, so the list can be made
-    again and compared after it was committed itself."""
-    folders = [f"cores/{name}", "cores/shared"]
+    again and compared after it was committed itself. The folder of an adapter is named after its core, with an
+    underscore for a hyphen."""
+    folders = [f"cores/{name.replace('-', '_')}", "cores/shared"]
+    if not (cut_rule.WORKING_TREE / folders[0]).is_dir():
+        fail(f"there is no folder {folders[0]} with the adapter of {name}")
     paths = ["cases/case_list.py", "cases/cut_rule.py", "cases/cut_rule.toml", *folders,
              *(f":(exclude,glob){folder}/**/*.md" for folder in folders)]
 

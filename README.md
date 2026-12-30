@@ -83,7 +83,7 @@ measured on.
 | The adapter of each core: two classes for DeltaRecon's protocol, a worker, the stage lists, a domain text, the lock of the pinned environment, the scripts that fetch the clone and build the environment. For `delib-testbed` also the model points and the script that finds those a stretch cannot use. | `cores/<core>/` |
 | What every adapter does without knowing its core: reading the clone, the release identities and the history, fetching the clone, building the environment | `cores/shared/` |
 | The cut rule (the stretches of each core by commit hash), the script that checks it, the script that makes the clipped clones and the script that makes the clones of the cases | `cases/` |
-| The case list of the development stretch of a core. GETTSIM and OasisLMF have theirs. | `cases/<core>/development.json` |
+| The case list of the development stretch of each core | `cases/<core>/development.json` |
 | The hash of each case list held back | `cases/`, not yet in the repository |
 | The tests of the adapters and of the modules they share | `tests/cores/<core>/`, `tests/cores/shared/` |
 | The tests of the cut rule and of the scripts in `cases/` | `tests/cases/` |
@@ -295,7 +295,11 @@ with a list keeps them as they are here. Repeat the commands with each stage as 
 making the list and the clones. For another core take its stages, the two ends of its stretch from
 the cut rule and the two options of its adapter. The nine stages of OasisLMF take about eight hours on
 24 threads. Stages do not depend on each other and may be walked at the same time, with `--workers`
-sharing the threads among them.
+sharing the threads among them. The ten stages of `delib-testbed` take five and a half hours when
+five are walked at a time with four processes each. A walk keeps the result of every state: those of
+`delib-testbed` fill 190 GB, those of one stage up to 44 GB. They may lie in any folder that has a
+folder per stage; `cases/case_list.py` takes it as `--walks`. It reads all of them again, which takes two
+hours and 18 GB of memory for `delib-testbed`.
 
 ```
 uv run python cases/case_list.py gettsim development \
@@ -345,6 +349,15 @@ stretch of OasisLMF. It holds three cases, all in `loss_il`: one in the first of
 other seven stages have none. One revision contributes to each case. Over the whole stretch both
 revisions of `oasislmf_insurance` contribute, and at one model point the later one takes back what the
 earlier one changed.
+
+[cases/delib-testbed/development.json](cases/delib-testbed/development.json) is the list of the
+development stretch of `delib-testbed`. It holds 109 cases in 15 groups. In eleven groups one revision
+contributes. The other four belong to the endowment insurance, `testbed_kapitallebensversicherung`: in
+the sections 2, 5, 6 and 7 of the seven, 5, 4, 19 and 18 revisions contribute. The sections 1 and 4 have
+no case, nor has the stage `testbed_sofortrente`. In section 3 a revision takes back at 46 model points
+of `testbed_klassische_rentenversicherung` what one in section 2 changed at 195, so over the whole
+stretch 149 deviate. In section 2 of the endowment insurance 5 of the 13 cases are cases only
+because one of the two states has months the other lacks; the values there are 0.
 
 The same walk results give the same bytes. The script writes a new list or accepts one that holds
 these bytes, and never replaces another. A list names the walk results and the cut rule by hash,
