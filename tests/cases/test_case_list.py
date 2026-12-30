@@ -547,6 +547,22 @@ def test_the_commit_a_list_names_is_the_last_one_that_changed_what_it_follows_fr
         assert case_list.agent_commit("small") == changed, name
 
 
+def test_the_folder_of_an_adapter_has_an_underscore_where_the_core_has_a_hyphen(tree):
+    changed = commit_file(tree, "cores/two_words/adapter.py")
+    assert case_list.agent_commit("two-words") == changed
+    commit_file(tree, "cores/two_words/DOMAIN.md")
+    assert case_list.agent_commit("two-words") == changed
+    (tree / "cores" / "two_words" / "adapter.py").write_text("not committed\n", "utf-8")
+    with pytest.raises(SystemExit, match="hold changes that are not committed"):
+        case_list.agent_commit("two-words")
+
+
+def test_a_core_without_a_folder_for_its_adapter_is_an_error(tree):
+    """Git finds nothing at a path that does not exist, and would name a commit without the adapter."""
+    with pytest.raises(SystemExit, match="there is no folder cores/no_adapter"):
+        case_list.agent_commit("no-adapter")
+
+
 @pytest.mark.parametrize("name", ["cases/case_list.py", "cases/cut_rule.toml", "cores/small/adapter.py",
                                   "cores/small/new.py", "cores/shared/part.py", "cores/shared/new.py"])
 def test_a_list_is_not_made_with_a_change_that_is_not_committed(small, rule, tmp_path, tree, name):
@@ -657,8 +673,9 @@ def test_a_held_back_stretch_has_no_default_folders(small, rule, tmp_path, optio
 # What the script refuses
 
 
-def test_a_walk_over_another_line_is_refused(small, rule, tmp_path):
+def test_a_walk_over_another_line_is_refused(small, rule, tmp_path, tree):
     """The fork leaves the main line after m3; the walks follow the main line."""
+    commit_file(tree, "cores/fork/adapter.py")
     message = failure(arguments(small, rule, tmp_path / "list.json", core="fork"))
     assert message == ("error: the revisions of the walk of alpha are not the first-parent chain of the stretch: its "
                        f"state 4 is {small['m4']}, that of the stretch {small['f4']}")
