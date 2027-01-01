@@ -213,6 +213,16 @@ def test_the_ends_must_differ_as_the_list_says(check, small, monkeypatch):
     refused(check("alpha", [1]), "do not differ as the list says")
 
 
+def test_an_unexpected_error_is_no_verdict(check, monkeypatch):
+    """Status 1 says that a selection was run and does not reproduce; a crash must not say so."""
+    read = check_selection.read_json
+    monkeypatch.setattr(check_selection, "read_json", lambda path, kind: {"document": "case_list"}
+                        if kind == "case_list" else read(path, kind))
+    status, result, printed = check("alpha", [1])
+    assert (status, result) == (2, None)
+    assert "error: no verdict, KeyError" in printed.err
+
+
 def test_a_held_back_list_and_an_existing_folder_are_refused(check, small, monkeypatch):
     check.output.mkdir()
     refused(check("alpha", [1]), "exists already")

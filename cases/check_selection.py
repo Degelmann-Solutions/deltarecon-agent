@@ -50,6 +50,7 @@ import argparse
 import json
 import shutil
 import sys
+import traceback
 from pathlib import Path
 
 import cut_rule
@@ -161,7 +162,8 @@ def run_selection(older: RecordedRun, case: dict, elements: list[str], output: P
     wrong = [element for element in elements if classes[element] in held]
     if wrong:
         fail(f"{wrong[0]} changes the input data, which the walk holds; no selection can name it")
-    enabled = [change["id"] for change in changes if change["id"] in set(elements)]  # in the order of the history
+    chosen = set(elements)
+    enabled = [change["id"] for change in changes if change["id"] in chosen]  # in the order of the history
     request = run_request_document(
         case["stage"], "selection", release,
         {"enabled": enabled, "manifest": artifact_reference(folder, manifest.manifest_path)},
@@ -261,6 +263,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except SystemExit as stop:  # fail(): status 1 would read as a verdict
         print(stop.code, file=sys.stderr)
+        return 2
+    except Exception as error:  # noqa: BLE001  (a list without a member, a fault of an adapter: no verdict either)
+        traceback.print_exc()
+        print(f"error: no verdict, {type(error).__name__}: {error}", file=sys.stderr)
         return 2
     print("\n".join(report(result)))
     return 0 if result["reproduces"] else 1
