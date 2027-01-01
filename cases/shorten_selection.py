@@ -142,9 +142,15 @@ class Search:
         return [[element] for element in selected]
 
     def applicable(self, elements: list[str]) -> list[str]:
-        """``elements`` without those that do not apply because an earlier one is missing."""
+        """``elements`` without those that do not apply because one they need is missing: a prerequisite the
+        manifest names, or an earlier change of the same lines."""
         elements = list(elements)
         while elements:
+            kept = set(elements)
+            fitting = [element for element in elements if kept.issuperset(self.changes[element]["prerequisites"])]
+            if len(fitting) < len(elements):
+                elements = fitting
+                continue
             try:
                 subset_contents([self.changes[element] for element in elements], self.span.span["source"],
                                 self.files.__getitem__, self.older.get)
@@ -189,6 +195,8 @@ def search(arguments: argparse.Namespace) -> dict:
     with check_selection.new_output(arguments.output) as output:
         runs = Search(opened, check_selection.split_case(opened, output / "elements.json"), output)
         every = runs.reduce(list(runs.changes))
+        if runs.runs[0]["outcome"] == "error":  # they give the newer end, which ran for its record
+            fail("the run of all elements ended with an error; see what the adapter needs to run")
         selected = None if every is None else shorten(
             every, [runs.by_revision, runs.by_identifier, runs.one_by_one, runs.by_one_identifier], runs.reduce)
         outcomes = [entry["outcome"] for entry in runs.runs]

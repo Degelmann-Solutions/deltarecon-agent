@@ -9,8 +9,11 @@ import importlib.util
 import json
 from itertools import combinations
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from degelmann.deltarecon.elements import split_span
+from degelmann.deltarecon.protocol import ChangedFile, RevisionFiles
 
 spec = importlib.util.spec_from_file_location("shorten_base", Path(__file__).with_name("test_check_selection.py"))
 base = importlib.util.module_from_spec(spec)
@@ -18,6 +21,11 @@ spec.loader.exec_module(base)
 small = base.small  # the fixture with the walks and the list of the small core
 check_selection = base.check_selection
 shorten_selection = base.load("shorten_selection", base.CASES / "shorten_selection.py")
+
+
+def replaced_file() -> RevisionFiles:
+    return RevisionFiles("git", "a" * 40, "b" * 40, (ChangedFile("x", "code", b"1\n", None),
+                                                     ChangedFile("x/y", "code", None, b"2\n")), ())
 
 
 def singles(selected):
@@ -149,6 +157,57 @@ def test_all_elements_that_do_not_reproduce_end_the_search(shorten, monkeypatch)
     assert (status, result["selected"], len(result["runs"])) == (1, None, 1)
     assert "all elements together do not reproduce" in printed.out
     assert not (shorten.output / "selection.json").exists()
+
+
+def with_errors(monkeypatch, messages):
+    """Let the next runs end with the outcome ``error`` and these messages; ``None`` leaves a run as it is."""
+    run_request, left = check_selection.run_request, list(messages)
+
+    def run(*arguments):
+        done = run_request(*arguments)
+        message = left.pop(0) if left else None
+        if message is not None:
+            done.outcome, done.response = "error", {"diagnostics": [{"code": "state_not_readable",
+                                                                     "message": message}]}
+        return done
+
+    monkeypatch.setattr(check_selection, "run_request", run)
+
+
+def test_an_error_that_does_not_come_back_is_no_evidence(shorten, monkeypatch):
+    with_errors(monkeypatch, [None, "killed"])
+    status, result, _ = shorten("alpha", "claims")
+    assert (status, selected_states(shorten, result), "error" in result["counts"]) == (0, [1, 3], False)
+    assert result["runs"][1]["response"]["path"].startswith("run-002-repeated/")
+
+
+def test_an_error_that_comes_back_belongs_to_the_selection(shorten, monkeypatch):
+    with_errors(monkeypatch, [None, "no module", "no module"])
+    status, result, _ = shorten("alpha")
+    assert (status, result["runs"][1]["outcome"], result["runs"][1]["reproduces"]) == (0, "error", False)
+
+
+@pytest.mark.parametrize("messages, part", [
+    ([None, "killed", "no memory"], "different errors: killed / no memory"),
+    (["killed", "killed"], "the run of all elements ended with an error")])
+def test_an_error_that_says_nothing_about_the_selection_is_no_verdict(shorten, monkeypatch, messages, part):
+    with_errors(monkeypatch, messages)
+    status, result, printed = shorten("alpha")
+    assert (status, result) == (2, None) and part in printed.err
+
+
+def test_an_added_file_goes_with_the_deletion_it_needs():
+    """DeltaRecon refuses the added file ``x/y`` without the deletion of ``x`` as an invalid manifest."""
+    files = replaced_file()
+    search = object.__new__(shorten_selection.Search)
+    span = {"source": "git", "from": files.before, "to": files.revision}
+    search.changes = {change["id"]: change for change in split_span(span, [files])}
+    search.span, search.files, search.older = SimpleNamespace(span=span), {files.revision: files}, {"x": b"1\n"}
+    deleted, added = f"{files.revision}:x:1", f"{files.revision}:x/y:1"
+    assert set(search.changes) == {deleted, added}
+    assert search.applicable([added]) == []
+    assert search.applicable([deleted]) == [deleted]
+    assert search.applicable(list(search.changes)) == list(search.changes)
 
 
 def test_no_verdict_leaves_no_folder(shorten, monkeypatch):

@@ -29,7 +29,8 @@ points, and compares the run with the newer end under the tolerance of the list.
 reproduces the target when no coordinate of a target quantity deviates, a model point in one period,
 and no coordinate is added or removed. Sums decide nothing. A run that is rejected because the
 elements do not apply without one that is left out (``elements_not_applicable``), or in which the core
-fails, reproduces nothing. Any other rejection is no verdict on the selection and stops the script.
+fails, reproduces nothing. A run that ends with an error is repeated once; two different errors stop the
+script. Any other rejection is no verdict on the selection and stops the script.
 
 An element of a class whose input data the walk holds, or one that is none of the case, is refused
 before any run. Quantities of the stage outside the target that deviate are named in the result; they
@@ -209,7 +210,25 @@ def held_classes(engine: Engine) -> set[str]:
 
 def run_elements(opened: Opened, folder: Path, manifest: Path, run_id: str, enabled: list[str]) -> RunResult:
     """Run ``enabled``, in the order of the history, on the older end and all model points, in ``folder``, which
-    holds the manifest."""
+    holds the manifest.
+
+    The outcome ``error`` does not say whether the selected elements break the state or the computer failed, for
+    example when memory ran out. Such a run is repeated once, in a folder beside the first. What the second one
+    gives counts, and an error only when it is the same one; two different ones are no verdict."""
+    run = run_once(opened, folder, manifest, run_id, enabled)
+    if run.outcome != "error":
+        return run
+    again = folder.with_name(f"{folder.name}-repeated")
+    again.mkdir()
+    write_new(again / manifest.name, manifest.read_bytes())
+    repeated = run_once(opened, again, again / manifest.name, run_id, enabled)
+    if repeated.outcome == "error" and repeated.response["diagnostics"] != run.response["diagnostics"]:
+        fail(f"two runs of the same selection end with different errors: {run.response['diagnostics'][0]['message']} "
+             f"/ {repeated.response['diagnostics'][0]['message']}")
+    return repeated
+
+
+def run_once(opened: Opened, folder: Path, manifest: Path, run_id: str, enabled: list[str]) -> RunResult:
     request = run_request_document(
         opened.case["stage"], run_id, opened.older.request["release"],
         {"enabled": enabled, "manifest": artifact_reference(folder, manifest)},
