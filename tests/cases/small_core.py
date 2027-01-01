@@ -12,7 +12,7 @@ The core is a Git repository that ``test_case_list.py`` writes. Its stages are t
 
 The engine reads the clone ``small`` in the folder ``--repositories`` names. It uses the protocol
 of DeltaRecon alone, and the first parents of the history are its main line. It names the files of a
-revision, so that the list can count its elements; it runs no state with a part of them.
+revision, so that the list can count its elements, and runs any of them on the state before them.
 :class:`FixedInputs` is the same core with input data no revision holds.
 """
 from __future__ import annotations
@@ -23,6 +23,7 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 
+from degelmann.deltarecon.elements import subset_contents
 from degelmann.deltarecon.protocol import (ChangedFile, DomainReference, History, ModelPointFailure, Revision,
                                            RevisionFiles, StageDeclaration)
 
@@ -128,9 +129,15 @@ class SmallCore:
 
     @contextmanager
     def open(self, stage, release, enabled, manifest_dir, repositories, hold=frozenset()):
-        if enabled:
+        elements = bool(enabled) and enabled[-1]["realisation"]["type"] == "revision_element"
+        if enabled and not elements:
             release = self.state_release(release, enabled[-1]["realisation"]["revision"], hold, repositories)
-        values = json.loads(git(repositories, "show", f"{self._state(release, 'code_state')}:{stage}.json"))
+        code = self._state(release, "code_state")
+        files = {name: git(repositories, "show", f"{code}:{name}").encode("utf-8")
+                 for name in (f"{stage}.json", "points.csv")}
+        changed = subset_contents(enabled, "git", lambda revision: self.revision_files(stage, revision, repositories),
+                                  files.get) if elements else {}
+        values = json.loads(changed.get(f"{stage}.json", files[f"{stage}.json"]))
         yield Session(stage, values, git(repositories, "show", f"{self._state(release, 'input_data')}:points.csv"))
 
 

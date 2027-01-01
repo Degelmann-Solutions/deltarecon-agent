@@ -67,12 +67,13 @@ recommendation.
 
 ## Folders
 
-A user of the agent needs three things. One of them is in the repository so far:
+A user of the agent needs four things. Two of them are in the repository so far:
 
 | What | Where |
 |---|---|
 | The agent, the one installable package | not yet in the repository |
 | The script that turns the walks over a stretch into a case list | `cases/case_list.py` |
+| The script that checks whether a selection of elements reproduces a case | `cases/check_selection.py` |
 | The measurement code | not yet in the repository |
 
 Everything else is the evidence of this build: the material the agent is developed and
@@ -381,8 +382,9 @@ goes to files outside the working tree as well.
 
 ## What counts as an explanation
 
-The rule is decided. The program that checks it is still to be built. DeltaRecon 0.3.0 runs what it
-has to check: `elements --older --newer` splits every revision between the two ends of a case, and a
+The rule is decided and has two conditions. `cases/check_selection.py` checks the first one, that the
+selection reproduces the case; the check of the second one, that no smaller selection does, is still
+to be built. DeltaRecon 0.3.0 runs what both have to check: `elements --older --newer` splits every revision between the two ends of a case, and a
 run applies any selection of these elements to the older end. When an element was made on lines that
 an earlier one wrote and the selection leaves that one out, the run is rejected with
 `elements_not_applicable`. Such a selection does not reproduce the case.
@@ -404,6 +406,35 @@ identifier. That is less than the rule asks for. Testing single omissions or cho
 disprove an answer. To confirm it, the program must rule out every proper subset over the whole
 case. Use the same verifier for all methods. An incomplete proof leaves the answer unconfirmed and
 does not count as a success.
+
+`cases/check_selection.py` takes a case list, a selection and the run records of the two ends of the
+case. The selection is a JSON document, whoever wrote it:
+
+```
+{"document": "selection", "target": "<id of a case or of a group>", "elements": ["<element ID>", ...]}
+```
+
+An element ID starts with the revision, as `elements` and `isolate` write it. For a group the same
+selection has to reproduce every quantity of its cases.
+
+```
+uv run python cases/check_selection.py cases/gettsim/development.json selection.json \
+    --older <run folder of the older end>/run-record.json \
+    --newer <run folder of the newer end>/run-record.json --output runs/check \
+    --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
+```
+
+The records are full runs of the two ends, made with `request` and `run` or with `regression`, on the
+input data of the first state of the stretch. The script first requires that they differ exactly as the
+list says. It then runs the selection once on the older end and compares it with the newer one. The exit
+status is 0 when the selection reproduces the target, 1 when it does not, and 2 when there is no
+verdict. Status 0 does not confirm an explanation: the result says that minimality is not checked. Lists
+of held-back stretches are refused so far.
+
+What `isolate` selects in each contributing revision need not reproduce the case when put together.
+`isolate` runs a revision on the state right before it, which already holds the changes of every earlier
+revision. The selection runs on the older end and may lack one of them that changes no result by itself,
+such as a new function a later element calls.
 
 ## Tests
 
