@@ -67,13 +67,14 @@ recommendation.
 
 ## Folders
 
-A user of the agent needs four things. Two of them are in the repository so far:
+A user of the agent needs five things. Three of them are in the repository so far:
 
 | What | Where |
 |---|---|
 | The agent, the one installable package | not yet in the repository |
 | The script that turns the walks over a stretch into a case list | `cases/case_list.py` |
 | The script that checks whether a selection of elements reproduces a case | `cases/check_selection.py` |
+| The script that shortens all elements of a case to a selection that reproduces it | `cases/shorten_selection.py` |
 | The measurement code | not yet in the repository |
 
 Everything else is the evidence of this build: the material the agent is developed and
@@ -435,6 +436,24 @@ What `isolate` selects in each contributing revision need not reproduce the case
 `isolate` runs a revision on the state right before it, which already holds the changes of every earlier
 revision. The selection runs on the older end and may lack one of them that changes no result by itself,
 such as a new function a later element calls.
+
+`cases/shorten_selection.py` searches the whole case instead. It takes the same records and options, and
+the id of a case or a group in place of the selection:
+
+```
+uv run python cases/shorten_selection.py cases/gettsim/development.json <id of a case or of a group> \
+    --older <run folder of the older end>/run-record.json \
+    --newer <run folder of the newer end>/run-record.json --output runs/shorten \
+    --engine gettsim_adapter:GettsimAdapter --engine-path cores/gettsim
+```
+
+It starts with every element between the two ends and leaves out revisions, then groups of elements that
+share an identifier, then single elements, then the elements that change one same identifier, as long as
+the rest still reproduces the target. Elements that
+no longer apply once an earlier one is gone are left out with it. It ends when none of these
+units can go, and writes the selection in the form `cases/check_selection.py` reads. This rules
+out many smaller selections, not all of them, so the second condition stays open here too. Each set of
+elements that is tried is one full run of the stage.
 
 ## Tests
 

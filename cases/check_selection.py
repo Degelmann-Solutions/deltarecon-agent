@@ -51,17 +51,20 @@ import json
 import shutil
 import sys
 import traceback
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cut_rule
 from cut_rule import fail, plural
-from degelmann.deltarecon.derive import derive_span
+from degelmann.deltarecon.derive import SpanResult, derive_span
 from degelmann.deltarecon.documents import artifact_reference, document_bytes, same_release, sha256_file, write_new
 from degelmann.deltarecon.engine_selection import engine_class
 from degelmann.deltarecon.protocol import Engine, Rejection, UsageError
 from degelmann.deltarecon.regression import read_regression_input
 from degelmann.deltarecon.replay import RecordedRun
-from degelmann.deltarecon.run import run_request, run_request_document
+from degelmann.deltarecon.run import RunResult, run_request, run_request_document
 from degelmann.deltarecon.walk import as_checked, compare_in_memory, exact_sums, flags
 from degelmann.deltarecon.compare import CheckedRun
 
@@ -145,38 +148,34 @@ def check_ends(cases: list[dict], tolerance: dict, older: RecordedRun, newer: Re
                  f"{found[wrong[0]]}, in the list {case[wrong[0]]}")
 
 
-def run_selection(older: RecordedRun, case: dict, elements: list[str], output: Path, engine: Engine,
-                  repositories: Path):
-    """Run ``elements`` on the older end, in ``output/run``."""
-    folder = output / "run"
-    folder.mkdir()
-    release = older.request["release"]
-    manifest = derive_span(engine, folder / "elements.json", stage=case["stage"], label=release["label"],
-                           older=case["older"]["commit"], newer=case["newer"]["commit"], repositories=repositories)
-    changes = manifest.manifest["changes"]
-    classes = {change["id"]: change["class"] for change in changes}
-    unknown = [element for element in elements if element not in classes]
-    if unknown:
-        fail(f"{unknown[0]} is no element of a revision between the two ends of the case")
-    held = set().union(*engine.holdable.values())
-    wrong = [element for element in elements if classes[element] in held]
-    if wrong:
-        fail(f"{wrong[0]} changes the input data, which the walk holds; no selection can name it")
-    chosen = set(elements)
-    enabled = [change["id"] for change in changes if change["id"] in chosen]  # in the order of the history
-    request = run_request_document(
-        case["stage"], "selection", release,
-        {"enabled": enabled, "manifest": artifact_reference(folder, manifest.manifest_path)},
-        older.request["selection"], "the request of the selection")
-    write_new(folder / "request.json", document_bytes(request))
-    return enabled, run_request(folder / "request.json", engine, repositories)
+@dataclass
+class Opened:
+    """A case or a group once its two recorded ends passed every check, and the engine to run on it."""
+
+    target: str
+    cases: list[dict] = field(repr=False)
+    tolerance: dict = field(repr=False)
+    engine: Engine = field(repr=False)
+    repositories: Path
+    older: RecordedRun = field(repr=False)
+    newer: RecordedRun = field(repr=False)
+
+    @property
+    def case(self) -> dict:
+        """One case of the target; the stage and the two ends are the same in all of them."""
+        return self.cases[0]
+
+    def head(self, case_list: Path) -> dict:
+        """The members that say in a result what it is about."""
+        return {"case_list_sha256": sha256_file(case_list), "target": self.target, "stage": self.case["stage"],
+                "older": self.case["older"], "newer": self.case["newer"], "tolerance": self.tolerance}
 
 
-def check(arguments: argparse.Namespace) -> dict:
+def open_target(arguments: argparse.Namespace, target: str) -> Opened:
+    """The target in the list, its clone, its adapter and its two recorded ends, each checked."""
     case_list = read_json(arguments.case_list, "case_list")
     if case_list["stretch"] != "development":
         fail(f"the list is of the {case_list['stretch']} stretch; only a development stretch can be checked so far")
-    target, elements = read_selection(arguments.selection)
     cases = target_cases(case_list, target)
     case, name = cases[0], case_list["core"]
     (tolerance,) = [stage["tolerance"] for stage in case_list["stages"] if stage["stage"] == case["stage"]]
@@ -192,34 +191,93 @@ def check(arguments: argparse.Namespace) -> dict:
     older, newer = (read_end(path, side, case, first, engine, repositories)
                     for path, side in ((arguments.older, "older"), (arguments.newer, "newer")))
     check_ends(cases, tolerance, older, newer)
+    return Opened(target, cases, tolerance, engine, repositories, older, newer)
 
-    output = arguments.output.resolve()
+
+def split_case(opened: Opened, path: Path) -> SpanResult:
+    """The elements of every revision between the two ends, their manifest written to ``path``."""
+    case = opened.case
+    return derive_span(opened.engine, path, stage=case["stage"], label=opened.older.request["release"]["label"],
+                       older=case["older"]["commit"], newer=case["newer"]["commit"],
+                       repositories=opened.repositories)
+
+
+def held_classes(engine: Engine) -> set[str]:
+    """The classes of the input data, which the walks hold where the adapter can."""
+    return set().union(*engine.holdable.values())
+
+
+def run_elements(opened: Opened, folder: Path, manifest: Path, run_id: str, enabled: list[str]) -> RunResult:
+    """Run ``enabled``, in the order of the history, on the older end and all model points, in ``folder``, which
+    holds the manifest."""
+    request = run_request_document(
+        opened.case["stage"], run_id, opened.older.request["release"],
+        {"enabled": enabled, "manifest": artifact_reference(folder, manifest)},
+        opened.older.request["selection"], f"the request of {run_id}")
+    write_new(folder / "request.json", document_bytes(request))
+    return run_request(folder / "request.json", opened.engine, opened.repositories)
+
+
+def judge(opened: Opened, run: RunResult) -> dict:
+    """Whether a run of selected elements reproduces the target, and what is left where the run succeeded."""
+    codes = [diagnostic["code"] for diagnostic in run.response.get("diagnostics", [])]
+    if run.outcome == "rejected" and codes != [NOT_APPLICABLE]:
+        fail(f"the run of the selection was rejected: {run.response['diagnostics'][0]['message']}")
+    if run.outcome != "succeeded":
+        return {"reproduces": False}
+    left = measure(opened.case["stage"], opened.tolerance, CheckedRun(run.response, run.values),
+                   as_checked(opened.newer))
+    wanted = [case["quantity"] for case in opened.cases]
+    return {"reproduces": not any(left[quantity]["deviates"] for quantity in wanted),
+            "left": {quantity: left[quantity] for quantity in wanted},
+            "other_quantities": [quantity for quantity, entry in left.items()
+                                 if entry["deviates"] and quantity not in wanted]}
+
+
+def run_selection(opened: Opened, elements: list[str], output: Path) -> tuple[list[str], RunResult]:
+    """Run ``elements`` on the older end, in ``output/run``."""
+    folder = output / "run"
+    folder.mkdir()
+    manifest = split_case(opened, folder / "elements.json")
+    changes = manifest.manifest["changes"]
+    classes = {change["id"]: change["class"] for change in changes}
+    unknown = [element for element in elements if element not in classes]
+    if unknown:
+        fail(f"{unknown[0]} is no element of a revision between the two ends of the case")
+    held = held_classes(opened.engine)
+    wrong = [element for element in elements if classes[element] in held]
+    if wrong:
+        fail(f"{wrong[0]} changes the input data, which the walk holds; no selection can name it")
+    chosen = set(elements)
+    enabled = [change["id"] for change in changes if change["id"] in chosen]  # in the order of the history
+    return enabled, run_elements(opened, folder, manifest.manifest_path, "selection", enabled)
+
+
+@contextmanager
+def new_output(path: Path) -> Iterator[Path]:
+    """A new output folder, which goes again when there is no verdict, so that it does not block the next attempt."""
+    output = path.resolve()
     output.mkdir(parents=True)
     try:
-        enabled, run = run_selection(older, case, elements, output, engine, repositories)
-        codes = [diagnostic["code"] for diagnostic in run.response.get("diagnostics", [])]
-        if run.outcome == "rejected" and codes != [NOT_APPLICABLE]:
-            fail(f"the run of the selection was rejected: {run.response['diagnostics'][0]['message']}")
-        result = {"document": "selection_check", "case_list_sha256": sha256_file(arguments.case_list),
-                  "target": target, "stage": case["stage"], "older": case["older"], "newer": case["newer"],
-                  "tolerance": tolerance, "elements": enabled,
-                  "run": {"outcome": run.outcome, "response": artifact_reference(output, run.response_path)}}
-        if run.outcome == "succeeded":
-            left = measure(case["stage"], tolerance, CheckedRun(run.response, run.values), as_checked(newer))
-            wanted = [entry["quantity"] for entry in cases]
-            result |= {"reproduces": not any(left[quantity]["deviates"] for quantity in wanted),
-                       "left": {quantity: left[quantity] for quantity in wanted},
-                       "other_quantities": [quantity for quantity, entry in left.items()
-                                            if entry["deviates"] and quantity not in wanted]}
-        else:
-            result["run"]["diagnostics"] = run.response.get("diagnostics", [])
-            result["run"]["failed_model_points"] = len(run.response.get("failed_model_points", []))
-            result["reproduces"] = False
-        result["minimality"] = "not_checked"
-        write_new(output / RESULT_NAME, document_bytes(result))
-    except BaseException:  # no verdict: leave no folder that blocks the next attempt
+        yield output
+    except BaseException:
         shutil.rmtree(output, ignore_errors=True)
         raise
+
+
+def check(arguments: argparse.Namespace) -> dict:
+    target, elements = read_selection(arguments.selection)
+    opened = open_target(arguments, target)
+    with new_output(arguments.output) as output:
+        enabled, run = run_selection(opened, elements, output)
+        verdict = judge(opened, run)
+        result = {"document": "selection_check", **opened.head(arguments.case_list), "elements": enabled,
+                  "run": {"outcome": run.outcome, "response": artifact_reference(output, run.response_path)}}
+        if run.outcome != "succeeded":
+            result["run"]["diagnostics"] = run.response.get("diagnostics", [])
+            result["run"]["failed_model_points"] = len(run.response.get("failed_model_points", []))
+        result |= verdict | {"minimality": "not_checked"}
+        write_new(output / RESULT_NAME, document_bytes(result))
     return result
 
 
@@ -240,10 +298,8 @@ def report(result: dict) -> list[str]:
                     else "does not reproduce the target"]
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check whether a selection of elements reproduces a case.")
-    parser.add_argument("case_list", type=Path, help="the case list of a development stretch")
-    parser.add_argument("selection", type=Path, help="the selection, a JSON document")
+def add_options(parser: argparse.ArgumentParser) -> None:
+    """The options of every script that runs selections of a case."""
     parser.add_argument("--older", type=Path, required=True, metavar="RECORD", help="the run record of the older end")
     parser.add_argument("--newer", type=Path, required=True, metavar="RECORD", help="the run record of the newer end")
     parser.add_argument("--output", type=Path, required=True, metavar="FOLDER", help="the folder to write")
@@ -253,20 +309,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repositories", type=Path, metavar="FOLDER",
                         help="the folder that holds the clipped clone (default: repositories/ of this repository)")
     parser.add_argument("--rule", type=Path, default=cut_rule.RULE, help="the cut rule")
-    arguments = parser.parse_args(argv)
+
+
+def verdict_of(call: Callable[[argparse.Namespace], dict], arguments: argparse.Namespace) -> dict | None:
+    """The result of ``call``, or ``None`` once the reason why there is no verdict is printed."""
     try:
         if arguments.output.exists():
             fail(f"{arguments.output} exists already; no file is overwritten")
-        result = check(arguments)
+        return call(arguments)
     except (Rejection, UsageError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
-        return 2
     except SystemExit as stop:  # fail(): status 1 would read as a verdict
         print(stop.code, file=sys.stderr)
-        return 2
     except Exception as error:  # noqa: BLE001  (a list without a member, a fault of an adapter: no verdict either)
         traceback.print_exc()
         print(f"error: no verdict, {type(error).__name__}: {error}", file=sys.stderr)
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Check whether a selection of elements reproduces a case.")
+    parser.add_argument("case_list", type=Path, help="the case list of a development stretch")
+    parser.add_argument("selection", type=Path, help="the selection, a JSON document")
+    add_options(parser)
+    arguments = parser.parse_args(argv)
+    result = verdict_of(check, arguments)
+    if result is None:
         return 2
     print("\n".join(report(result)))
     return 0 if result["reproduces"] else 1
