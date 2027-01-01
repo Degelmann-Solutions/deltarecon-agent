@@ -63,7 +63,7 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
 | Clipped clone of a core, which ends at the last development state | `/repositories/` | no |
 | Full clone of a core, for the full check of the cut rule | `../deltarecon-cores-clones/`, outside the working tree | no |
 | Pinned environment of a core | `/environments/` | no |
-| Cut rule (the commits that bound each stretch of a core), the script that checks it, the script that makes the clipped clones, the script that derives a case list from the walks over a stretch, the script that makes the clones of the cases, and the script that checks whether a selection reproduces a case | `cases/` | yes |
+| Cut rule (the commits that bound each stretch of a core), the script that checks it, the script that makes the clipped clones, the script that derives a case list from the walks over a stretch, the script that makes the clones of the cases, the script that checks whether a selection reproduces a case, and the script that shortens all elements of a case to such a selection | `cases/` | yes |
 | Case list of a development stretch, `development.json`: `uv run python cases/case_list.py <core> development --engine <module>:<class> --engine-path cores/<core>` | `cases/<core>/` | yes |
 | Output of a development stretch: walk folders and runs | `runs/<core>/development/<stage>/`, or another folder outside the working tree that `cases/case_list.py` is given as `--walks`; those of `delib-testbed` fill 190 GB | no, only the hash of each walk result, in the case list |
 | Clones for the development cases, one per state at which a case ends: `uv run python cases/case_clones.py cases/<core>/development.json` | `/case-clones/` | no |
@@ -95,7 +95,10 @@ The agent is developed and measured on three cores: GETTSIM and OasisLMF, which 
   unconfirmed. In DeltaRecon 0.3.0, `isolate` seeks within one revision a set that fails without any one
   of its elements and without any one of its groups, the elements over all files that share an
   identifier; it does not rule out every proper subset. The rule for a whole case is decided.
-  `cases/check_selection.py` checks that a selection reproduces a case or a group; the check that no proper
+  `cases/check_selection.py` checks that a selection reproduces a case or a group, and
+  `cases/shorten_selection.py` shortens all elements of a case to one that does and that no longer does without
+  any one of its revisions, identifier groups, elements or sets of elements that change one identifier; the
+  check that no proper
   subset does is still to be built, so nothing is confirmed yet. A run can take a selection over all revisions of a case, from the manifest
   of `elements --older --newer`; one rejected with `elements_not_applicable` does not reproduce it.
 - The folder of the held-back sets is closed to the sessions that change the agent: such a session reads neither the case lists nor the walk folders, runs and transcripts in it. The held-back history is closed to it too: it reads no message and no diff of a revision in a measurement or acceptance stretch, neither in a clone nor on GitHub. So is the folder of the full clones, `../deltarecon-cores-clones`, apart from the full check of the cut rule. The clipped clones hold no held-back history and so guard against reading it by accident; the repositories of the cores are public, so this rule stays.
